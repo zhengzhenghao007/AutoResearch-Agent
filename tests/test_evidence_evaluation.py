@@ -29,6 +29,64 @@ def test_pending_corpus_has_no_scientific_metrics_and_runs_regressions():
     assert result['regressions']['failed'] == []
 
 
+def test_trace_output_records_frozen_inputs_predictions_and_control_hashes(tmp_path):
+    trace_path = tmp_path / 'baseline.json'
+    result = api().evaluate(ROOT / 'manifest.json', trace_output=trace_path,
+                            run_label='baseline', split_seed=17)
+    artifact = json.loads(trace_path.read_text())
+    assert artifact['kind'] == 'trace_evaluation'
+    assert artifact['run_label'] == 'baseline'
+    assert artifact['corpus_sha256']
+    assert artifact['implementation_sha256']
+    assert artifact['config']['partition_seed'] == 17
+    assert artifact['config']['model_parameters'] == {
+        'extractor_mode': 'rule', 'model_name': 'openrouter/free',
+        'temperature': 0.1, 'max_tokens': 2000, 'max_retries': 2,
+    }
+    assert artifact['config']['evaluation_rule_version']
+    assert len(artifact['records']) == 7
+    assert artifact['records'][0]['status'] == 'pending_human_review'
+    assert any(stage['stage'] == 'evidence_extraction'
+               for stage in artifact['records'][0]['stages'])
+    assert result['metrics'] is None
+
+
+def test_downstream_evaluation_reuses_baseline_snapshots_without_rerunning_extraction(tmp_path, monkeypatch):
+    module = api()
+    baseline_path = tmp_path / 'baseline.json'
+    experiment_path = tmp_path / 'experiment.json'
+    module.evaluate(ROOT / 'manifest.json', trace_output=baseline_path,
+                    run_label='baseline', split_seed=17)
+
+    from services.evidence_extraction import EvidenceExtractor
+    monkeypatch.setattr(EvidenceExtractor, 'extract', lambda *args, **kwargs: pytest.fail('extraction reran'))
+    module.evaluate(ROOT / 'manifest.json', trace_output=experiment_path,
+                    run_label='experiment', replay_from=baseline_path,
+                    replay_stage='evaluation')
+
+    baseline = json.loads(baseline_path.read_text())
+    experiment = json.loads(experiment_path.read_text())
+    assert experiment['replay_stage'] == 'evaluation'
+    from evaluation.compare_traces import prepare_downstream_replay
+    replay = prepare_downstream_replay(baseline, stage='evaluation')
+    assert experiment['upstream_snapshot_sha256'] == replay['upstream_snapshot_sha256']
+    assert experiment['records'][0]['upstream_stages'] == replay['records'][0]['upstream_stages']
+    from evaluation.compare_traces import compare_runs
+    assert compare_runs(baseline, experiment)['regressions'] == []
+
+
+def test_trace_export_cli_writes_artifact_and_keeps_json_stdout(tmp_path):
+    output = tmp_path / 'cli-baseline.json'
+    result = subprocess.run([sys.executable, '-m', 'evaluation.evaluate_evidence',
+        str(ROOT / 'manifest.json'), '--trace-output', str(output), '--run-label', 'baseline',
+        '--split-seed', '17'], capture_output=True, text=True,
+        cwd=Path(__file__).resolve().parents[1])
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)['trace_output'] == str(output)
+    assert json.loads(output.read_text())['run_label'] == 'baseline'
+
+
 @pytest.mark.parametrize('mutation', ['hash', 'path', 'license', 'reviewer', 'date', 'unknown_status', 'duplicate'])
 def test_rejects_invalid_manifest_and_provenance(tmp_path, mutation):
     module = api()
@@ -68,6 +126,7 @@ def test_metric_math_counts_wrong_category_false_positive_and_missing(tmp_path):
     assert metrics['categories']['method']['missingness'] == pytest.approx(2 / 3)
     assert metrics['quote_location_rate'] == 1
     assert metrics['support_rate'] == 0.5
+    assert metrics['hallucination_rate'] == 0.5
 
 
 def test_reviewed_annotation_cannot_contain_fabricated_quote(tmp_path):
