@@ -24,6 +24,43 @@ or model key is needed. Exit status is nonzero when deterministic regressions
 fail or manifest validation fails. `regressions` tests parser/extractor behavior
 against synthetic expectations; it is never an accuracy result.
 
+## Trace artifacts and controlled comparisons
+
+Write a complete stage snapshot artifact for a baseline or experiment run:
+
+```powershell
+python -m evaluation.evaluate_evidence --trace-output .verification/baseline.json --run-label baseline --split-seed 17
+python -m evaluation.evaluate_evidence --trace-output .verification/experiment.json --run-label experiment --split-seed 17
+python -m evaluation.compare_traces --baseline .verification/baseline.json --experiment .verification/experiment.json --output .verification/comparison.json
+```
+
+The artifact records the manifest hash, implementation and prompt/config hashes,
+partition seed, model/extractor settings, per-record trace stages, annotations,
+and predictions. The current synthetic corpus remains pending review, so its
+precision, recall, and hallucination metrics are null. Review error labels are
+optional manifest fields and must use one of the six supported labels. These
+labels are counted separately from deterministic regression expectations.
+
+For a downstream-only change, prepare the immutable upstream snapshots before
+the stage under test:
+
+```powershell
+python -m evaluation.evaluate_evidence --trace-output .verification/experiment.json --run-label experiment --replay-from .verification/baseline.json --replay-stage evaluation
+python -m evaluation.compare_traces --baseline .verification/baseline.json --experiment .verification/experiment.json --output .verification/comparison.json
+```
+
+The evaluator loads the baseline's page, extraction, and review snapshots and
+executes the selected downstream stage without rerunning parsing or extraction.
+The experiment artifact carries the replay stage, upstream snapshots, and their
+hash; comparison rejects changed upstream snapshots. To inspect or export the
+replay payload without executing it, use `--prepare-replay-stage` with
+`evaluation.compare_traces`. For an upstream change, rerun the complete
+evaluator with the same manifest and split seed;
+the comparison command also checks corpus, model/extractor parameters, prompt
+hash, and evaluation-rule version. The split seed is recorded with each
+deterministic record partition; it does not turn this seven-case synthetic
+corpus into a representative benchmark.
+
 ## Human review workflow
 
 All shipped records are `pending_human_review`, so `reviewed_count` is zero and

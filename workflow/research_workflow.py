@@ -9,6 +9,7 @@ from agents.researcher import ResearcherAgent
 from agents.reviewer import ReviewerAgent
 from pipelines.reader_pipeline import ReaderPipeline
 from tools.pdf_reader import download_pdf, extract_text_from_pdf
+from services.pipeline_trace import TraceCollector
 
 
 class ResearchWorkflow:
@@ -177,6 +178,7 @@ class ResearchWorkflow:
         papers: list[dict[str, Any]],
         selected_index: int,
         max_pages: int = 5,
+        trace: TraceCollector | None = None,
     ) -> dict[str, Any]:
         """
         Download and analyze one selected paper.
@@ -215,6 +217,7 @@ class ResearchWorkflow:
             )
 
         selected_paper = papers[selected_index]
+        trace = trace or TraceCollector()
 
         required_fields = {
             "title",
@@ -262,24 +265,40 @@ class ResearchWorkflow:
             f"{selected_paper['title']}"
         )
 
-        pdf_path = download_pdf(
-            pdf_url=selected_paper["pdf_url"],
-            filename=filename,
-        )
+        try:
+            pdf_path = download_pdf(
+                pdf_url=selected_paper["pdf_url"],
+                filename=filename,
+            )
+        except Exception as error:
+            trace.record("paper_download", status="failed",
+                         inputs={"pdf_url": selected_paper["pdf_url"],
+                                 "title": selected_paper["title"]}, error=error)
+            raise
+        trace.record("paper_download", inputs={"pdf_url": selected_paper["pdf_url"],
+                     "title": selected_paper["title"]}, output={"pdf_path": str(pdf_path)})
 
         print(
             f"Reading the first {max_pages} pages..."
         )
 
-        extracted_text = extract_text_from_pdf(
-            pdf_path=pdf_path,
-            max_pages=max_pages,
-        )
+        try:
+            extracted_text = extract_text_from_pdf(
+                pdf_path=pdf_path,
+                max_pages=max_pages,
+            )
+        except Exception as error:
+            trace.record("read_parse", status="failed", inputs={"pdf_path": str(pdf_path),
+                         "max_pages": max_pages}, error=error)
+            raise
+        trace.record("read_parse", inputs={"pdf_path": str(pdf_path), "max_pages": max_pages},
+                     output={"extracted_text": extracted_text})
 
         paper_result = self.analyze_paper(
             title=selected_paper["title"],
             abstract=selected_paper["summary"],
             extracted_text=extracted_text,
+            trace=trace,
         )
 
         result["pdf_path"] = str(
@@ -295,6 +314,8 @@ class ResearchWorkflow:
             "used_fallback",
             False,
         )
+        result["trace_id"] = trace.trace_id
+        result["trace"] = [stage.model_dump(mode="json") for stage in trace.stages]
 
         if "pipeline_error" in paper_result:
             result["pipeline_error"] = paper_result[
@@ -308,15 +329,18 @@ class ResearchWorkflow:
         title: str,
         abstract: str,
         extracted_text: str,
+        trace: TraceCollector | None = None,
     ) -> dict[str, Any]:
         """
         Analyze one paper using the configured reader mode.
         """
+        trace = trace or TraceCollector()
         if self.reader_mode == "rule":
             return self._run_rule_reader(
                 title=title,
                 abstract=abstract,
                 extracted_text=extracted_text,
+                trace=trace,
             )
 
         if self.reader_pipeline is None:
@@ -334,6 +358,7 @@ class ResearchWorkflow:
                 title=title,
                 abstract=abstract,
                 extracted_text=extracted_text,
+                trace=trace,
             )
 
         try:
@@ -345,6 +370,7 @@ class ResearchWorkflow:
                 title=title,
                 abstract=abstract,
                 extracted_text=extracted_text,
+                trace=trace,
             )
 
             final_analysis = pipeline_result.get(
@@ -389,6 +415,7 @@ class ResearchWorkflow:
                 title=title,
                 abstract=abstract,
                 extracted_text=extracted_text,
+                trace=trace,
             )
             fallback_result["pipeline_error"] = str(
                 error
@@ -401,6 +428,7 @@ class ResearchWorkflow:
         title: str,
         abstract: str,
         extracted_text: str,
+        trace: TraceCollector | None = None,
     ) -> dict[str, Any]:
         """
         Run the deterministic reader and reviewer.
@@ -409,19 +437,29 @@ class ResearchWorkflow:
             "Analyzing paper with Rule-Based Reader..."
         )
 
-        analysis = self.rule_reader.analyze(
-            title=title,
-            abstract=abstract,
-            extracted_text=extracted_text,
-        )
+        trace = trace or TraceCollector()
+        inputs = {"title": title, "abstract": abstract, "extracted_text": extracted_text}
+        try:
+            analysis = self.rule_reader.analyze(
+                title=title,
+                abstract=abstract,
+                extracted_text=extracted_text,
+            )
+        except Exception as error:
+            trace.record("rule_analysis", status="failed", inputs=inputs, error=error)
+            raise
+        trace.record("rule_analysis", inputs=inputs, output=analysis)
 
         print(
             "Reviewing Rule-Based Reader analysis..."
         )
 
-        review = self.rule_reviewer.review(
-            analysis
-        )
+        try:
+            review = self.rule_reviewer.review(analysis)
+        except Exception as error:
+            trace.record("rule_review", status="failed", inputs={"analysis": analysis}, error=error)
+            raise
+        trace.record("rule_review", inputs={"analysis": analysis}, output=review)
 
         return {
             "analysis": analysis,
@@ -430,6 +468,8 @@ class ResearchWorkflow:
             "used_fallback": (
                 self.reader_mode == "auto"
             ),
+            "trace_id": trace.trace_id,
+            "trace": [stage.model_dump(mode="json") for stage in trace.stages],
         }
 
     def run(

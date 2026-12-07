@@ -1,5 +1,6 @@
 """Additive research loop, independent of the legacy ReaderPipeline."""
 import hashlib
+import inspect
 from uuid import uuid4
 from schemas.research import Candidate, CandidateDecision, ResearchRun, Review
 from schemas.source_identity import SourceIdentityRequest, SourceIdentityAnnotation, IdentitySourceSnapshot
@@ -12,6 +13,7 @@ from services.literature_synthesis import build_suggestions, synthesize
 from services.research_store import ResearchStore
 from schemas.research import CategoryRevisionRequest, CategoryRevision
 from services.category_revisions import set_category, replay_revisions
+from services.pipeline_trace import TraceCollector
 
 
 class EvidenceWorkflow:
@@ -103,15 +105,29 @@ class EvidenceWorkflow:
         self.store.save(run)
         return run
 
-    def _finish(self, run):
-        issues = [f'{p.document.source.title}: {issue}' for p in run.papers for issue in review_paper(p).issues]
+    def _finish(self, run, trace=None):
+        reviews = []
+        for paper in run.papers:
+            review = review_paper(paper)
+            reviews.append(review)
+            if trace is not None:
+                trace.record('paper_review', inputs={'source_id': paper.document.source.id,
+                             'paper': paper.model_dump(mode='json')},
+                             output=review.model_dump(mode='json'))
+        issues = [f'{p.document.source.title}: {issue}' for p, review in zip(run.papers, reviews) for issue in review.issues]
         run.review = Review(scope=humanize(Review.model_fields['scope'].default), approved=bool(run.papers) and not issues, issues=issues or ([] if run.papers else ['No papers processed']))
+        if trace is not None:
+            trace.record('run_review', inputs={'source_count': len(run.papers)},
+                         output=run.review.model_dump(mode='json'))
         run.artifacts = synthesize(run.papers)
+        if trace is not None:
+            trace.record('synthesis', inputs={'papers': [p.model_dump(mode='json') for p in run.papers]},
+                         output=[item.model_dump(mode='json') for item in run.artifacts])
         run.generated_claims = build_suggestions(run.papers)
         self.store.save(run)
         return run
 
-    def revise_claim_category(self, run_id, expected_claim, category, reason):
+    def revise_claim_category(self, run_id, expected_claim, category, reason, trace=None):
         request = CategoryRevisionRequest(expected_claim=expected_claim, category=category, reason=reason)
         run = self.store.load(run_id)
         if len(run.category_revisions) >= 20:
@@ -125,13 +141,18 @@ class EvidenceWorkflow:
             if claim.category == request.category:
                 raise ValueError('Category is unchanged')
             updated = set_category(paper, claim.id, request.category)
-            run.category_revisions.append(CategoryRevision(claim_id=claim.id,
-                before=paper.model_copy(deep=True), after=updated.model_copy(deep=True), reason=request.reason))
+            event = CategoryRevision(claim_id=claim.id,
+                before=paper.model_copy(deep=True), after=updated.model_copy(deep=True), reason=request.reason)
+            run.category_revisions.append(event)
             run.papers[i] = updated
-            return self._finish(run)
+            if trace is not None:
+                trace.record('category_revision', inputs={'claim_id': claim.id, 'reason': request.reason},
+                             output={'before': event.before.model_dump(mode='json'),
+                                     'after': event.after.model_dump(mode='json')})
+            return self._finish(run, trace=trace)
         raise ValueError('Claim is not currently processed in this research run')
 
-    def record_source_identity(self, run_id, source_id, action, doi, reason):
+    def record_source_identity(self, run_id, source_id, action, doi, reason, trace=None):
         run = self.store.load(run_id)
         request = SourceIdentityRequest(source_id=source_id, action=action, doi=doi, reason=reason)
         source = next((p.document.source for p in run.papers if p.document.source.id == request.source_id), None)
@@ -139,10 +160,13 @@ class EvidenceWorkflow:
             raise ValueError('Source is not currently processed in this research run')
         snapshot = IdentitySourceSnapshot(id=source.id, sha256=source.sha256, uri=source.uri, title=source.title)
         run.source_identity_annotations.append(SourceIdentityAnnotation(**request.model_dump(), source=snapshot))
+        if trace is not None:
+            trace.record('source_identity_resolution', inputs={'source': snapshot.model_dump(mode='json')},
+                         output=run.source_identity_annotations[-1].model_dump(mode='json'))
         self.store.save(run)
         return run
 
-    def analyze(self, run_id, selected_ids):
+    def analyze(self, run_id, selected_ids, trace=None):
         run = self.store.load(run_id)
         baseline = run.model_dump(mode='json')
         choices = {c.id: c for c in run.candidates}
@@ -153,20 +177,43 @@ class EvidenceWorkflow:
         seen = {p.document.source.id for p in papers}
         for identity in selected_ids:
             item = choices[identity]
-            document = self.processor.download(item.pdf_url, item.title)
+            try:
+                document = self.processor.download(item.pdf_url, item.title)
+            except Exception as error:
+                if trace is not None:
+                    trace.record('read_parse', status='failed',
+                                 inputs={'source_uri': item.pdf_url, 'title': item.title}, error=error)
+                raise
+            if trace is not None:
+                trace.record('read_parse', inputs={'source_uri': item.pdf_url, 'title': item.title},
+                             output=document.model_dump(mode='json'))
             if document.source.id not in seen:
-                papers.append(self.extractor.extract(document))
+                papers.append(self._extract(document, trace))
                 seen.add(document.source.id)
-        run.papers, run.selected_ids = replay_revisions(papers, run.category_revisions), list(selected_ids)
+        before_replay = papers
+        papers = replay_revisions(papers, run.category_revisions)
+        if trace is not None:
+            trace.record('revision_replay', inputs={'papers': [p.model_dump(mode='json') for p in before_replay]},
+                         output={'papers': [p.model_dump(mode='json') for p in papers]},
+                         metadata={'revision_count': len(run.category_revisions)})
+        run.papers, run.selected_ids = papers, list(selected_ids)
         with self._mutation():
             if self.store.load(run_id).model_dump(mode='json') != baseline:
                 from services.sqlite_store import ConflictError
                 raise ConflictError('Project changed during analysis; reload before trying again')
-            return self._finish(run)
+            return self._finish(run, trace=trace)
 
-    def import_pdf(self, data, title, run_id=None):
-        document = self.processor.parse_bytes(data, title, f'upload:{title}')
-        paper = self.extractor.extract(document)
+    def import_pdf(self, data, title, run_id=None, trace=None):
+        try:
+            document = self.processor.parse_bytes(data, title, f'upload:{title}')
+        except Exception as error:
+            if trace is not None:
+                trace.record('read_parse', status='failed', inputs={'title': title}, error=error)
+            raise
+        if trace is not None:
+            trace.record('read_parse', inputs={'title': title, 'input_bytes': len(data)},
+                         output=document.model_dump(mode='json'))
+        paper = self._extract(document, trace)
         with self._mutation():
             run = self.store.load(run_id) if run_id else self._new('Research')
             if not run_id:
@@ -179,8 +226,20 @@ class EvidenceWorkflow:
             already_saved = path.exists()
             save_original(self.store, run, document.source.id, data)
             try:
-                return self._finish(run)
+                return self._finish(run, trace=trace)
             except Exception:
                 if not already_saved:
                     path.unlink(missing_ok=True)
                 raise
+
+    def _extract(self, document, trace):
+        method = self.extractor.extract
+        if trace is None:
+            return method(document)
+        if 'trace' in inspect.signature(method).parameters:
+            return method(document, trace=trace)
+        paper = method(document)
+        trace.record('evidence_extraction', inputs={'source_id': document.source.id},
+                     output=paper.model_dump(mode='json'),
+                     metadata={'extractor': paper.extractor, 'trace_unavailable': True})
+        return paper
