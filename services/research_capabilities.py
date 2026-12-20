@@ -44,7 +44,7 @@ def execute_capability(executor, run, task, step, deadline):
                 ids.sort(key=lambda eid: (-len(query & terms(by_id[eid].quote)), eid))
                 if ids: buckets.append(ids)
         selected=[]
-        limit=min(100, task.budget.max_evidence-task.usage.evidence)
+        limit=min(100, task.budget.max_evidence-task.total_usage.evidence)
         while buckets and len(selected)<limit:
             next_buckets=[]
             for bucket in buckets:

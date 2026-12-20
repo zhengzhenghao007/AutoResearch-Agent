@@ -74,7 +74,9 @@ def render_task_report(report: dict) -> str:
     if task['stop_reason']:
         lines.extend(['', 'Stop reason: ' + _literal(task['stop_reason'])])
     usage, budget = task['usage'], task['budget']
-    lines.extend(['', '## Budget and usage', '',
+    other = task.get('other_usage', {})
+    usage = {k: v + other.get(k, 0) for k, v in usage.items()}
+    lines.extend(['', '## Budget and usage', '', 'Shared across the original plan and all replans.', '',
                   f"Step attempts: {usage['steps']} / {budget['max_steps']}",
                   f"Active seconds: {usage['seconds']} / {budget['max_seconds']}",
                   f"Evidence items: {usage['evidence']} / {budget['max_evidence']}",

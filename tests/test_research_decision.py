@@ -50,3 +50,81 @@ def test_no_further_unverified_synthesis(tmp_path):
     assert decide(task).action == "suggest_search"
     with pytest.raises(ValueError):
         ex.next(task.run_id, task.id, expected_step_id=task.steps[2].id)
+
+
+def test_siblings_share_limits_without_double_charging(tmp_path):
+    ex, root = plan(tmp_path, budget=TaskBudget(max_steps=2))
+    def child():
+        return ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=root.id))
+    a = child()
+    ex.next(root.run_id, a.id)
+    b = child()
+    assert b.budget.max_steps == 2
+    assert decide(b).remaining_steps == 1
+    ex.next(root.run_id, b.id)
+    assert ex.next(root.run_id, root.id).status == "budget_exhausted"
+    assert decide(ex.snapshot(root.run_id, a.id)).remaining_steps == 0
+    ex.increase_budget(root.run_id, b.id, TaskBudget(max_steps=3))
+    resumed = ex.next(root.run_id, root.id)
+    assert resumed.usage.steps == 1
+    assert decide(resumed).remaining_steps == 0
+
+
+def test_two_empty_rounds_pause_guidance(tmp_path):
+    ex, root = plan(tmp_path, subquestions=["coverage"])
+    def finish(t):
+        for _ in t.steps:
+            t = ex.next(t.run_id, t.id)
+        return t
+    first = finish(root)
+    assert decide(first).action == "suggest_search"
+    second = finish(ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=root.id)))
+    assert second.no_progress_rounds == 2
+    assert decide(second).action == "review"
+    third = ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=second.id))
+    assert decide(third).action == "review"
+    assert decide(ex.snapshot(root.run_id, root.id)).action == "suggest_search"
+
+
+def test_active_sibling_reservation_blocks_parallel_work(tmp_path):
+    ex, root = plan(tmp_path)
+    child = ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=root.id))
+    original = ex._compute
+    def compute(*args):
+        with pytest.raises(ValueError, match="another plan"):
+            ResearchTaskExecutor(ex.store).next(root.run_id, child.id)
+        return original(*args)
+    ex._compute = compute
+    assert ex.next(root.run_id, root.id).status == "paused"
+    assert ex.snapshot(root.run_id, child.id).usage.steps == 0
+
+
+def test_expired_sibling_lease_charged_once(tmp_path):
+    ex, root = plan(tmp_path, budget=TaskBudget(max_seconds=2))
+    now = [100.]
+    ex.clock = lambda: now[0]
+    ex.lease_seconds = 2
+    child = ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=root.id))
+    def crash(*args):
+        raise KeyboardInterrupt()
+    ex._compute = crash
+    with pytest.raises(KeyboardInterrupt):
+        ex.next(root.run_id, root.id)
+    now[0] += 3
+    assert ex.next(root.run_id, child.id).status == "budget_exhausted"
+    assert ex.next(root.run_id, root.id).total_usage.seconds == 2
+    assert ex.snapshot(root.run_id, child.id).total_usage.seconds == 2
+
+
+def test_distinct_verified_ids_reset_stall_counter(tmp_path):
+    from schemas.research_tasks import TaskResult
+    ex, root = plan(tmp_path, subquestions=["coverage"])
+    for n, eid in enumerate(["a", "a", "a", "b"]):
+        if n:
+            root = ex.create(root.run_id, ResearchTaskCreate(question="coverage", parent_task_id=root.id))
+        ex._compute = lambda *args: TaskResult(evidence_ids=[eid], summary="fixture")
+        for _ in root.steps:
+            root = ex.next(root.run_id, root.id)
+        assert root.no_progress_rounds == [0, 1, 2, 0][n]
+    assert root.total_usage.evidence == 4
+    assert root.usage.evidence == 1

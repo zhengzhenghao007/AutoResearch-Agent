@@ -11,6 +11,7 @@ from uuid import uuid4
 from schemas.research_tasks import ResearchTask, ResearchTaskCreate, TaskBudget, TaskQuestion, TaskStep, TaskResult, TaskEvent
 
 from services.skill_registry import RESEARCH_SKILLS
+from services.research_family import family
 
 TERMINAL = {'completed','incomplete','cancelled','stale','failed','budget_exhausted'}
 STOPWORDS = set('what which how does do is are the a an of for in on and or to with from evidence sources about'.split())
@@ -100,7 +101,9 @@ class ResearchTaskExecutor:
             raise ValueError('Invalid research task ID')
         row = db.execute('SELECT * FROM tasks WHERE id=? AND run_id=?', (task_id, run_id)).fetchone()
         if row is None: raise FileNotFoundError('Research task not found')
-        return ResearchTask.model_validate_json(row['data']), row
+        task = ResearchTask.model_validate_json(row['data'])
+        family(db, task)
+        return task, row
 
     def _save(self, db, task):
         db.execute('UPDATE tasks SET data=? WHERE id=?', (task.model_dump_json(), task.id))
@@ -134,15 +137,22 @@ class ResearchTaskExecutor:
                             created_at=self._now(), updated_at=self._now(), budget=request.budget, subquestions=subs, steps=steps)
         self._event(task, 'planned', 'Offline research workflow; no model calls. Generated proposals require validation.' if request.mode == 'research' else 'Offline lexical retrieval plan; no semantic verification or model calls.')
         if request.parent_task_id:
-            self._event(task, 'replanned', f'New plan from {request.parent_task_id}; previous checkpoints retained, usage not reused.')
+            self._event(task, 'replanned', f'New plan from {request.parent_task_id}; previous checkpoints retained, family budget shared.')
         with self._db() as db:
             if db.execute('SELECT count(*) FROM tasks WHERE run_id=?', (run_id,)).fetchone()[0] >= 20:
                 raise ValueError('Research task limit reached (20 per run)')
+            family(db, task)
             db.execute('INSERT INTO tasks(id,run_id,data) VALUES(?,?,?)', (task.id, run_id, task.model_dump_json()))
         return task
 
     def _refresh_stale(self, db, task, run):
         if task.status != 'stale' and task_source_hash(run, task.mode) != task.source_sha256:
+            lease = db.execute('SELECT started, reserved FROM tasks WHERE id=? AND owner IS NOT NULL', (task.id,)).fetchone()
+            if lease:
+                task.usage.seconds += min(max(0, self.clock() - lease['started']), lease['reserved'])
+                for step in task.steps:
+                    if step.status == 'running':
+                        step.status = 'pending'
             task.status, task.stop_reason = 'stale', 'Saved sources changed; create a new task.'
             self._event(task, 'stale', task.stop_reason)
             self._save(db, task)
@@ -164,7 +174,11 @@ class ResearchTaskExecutor:
         run = self.store.load(run_id)
         with self._db() as db:
             tasks = [ResearchTask.model_validate_json(r[0]) for r in db.execute('SELECT data FROM tasks WHERE run_id=? ORDER BY rowid DESC LIMIT 20', (run_id,))]
-            return [self._refresh_stale(db, task, run) for task in tasks]
+            for task in tasks:
+                self._refresh_stale(db, task, run)
+            for task in tasks:
+                family(db, task, tasks)
+            return tasks
 
     def cancel(self, run_id, task_id):
         self.store.load(run_id)
@@ -189,10 +203,12 @@ class ResearchTaskExecutor:
             if any(v < getattr(task.budget, k) for k,v in budget.model_dump().items()):
                 raise ValueError('Budgets can only increase')
             if budget == task.budget: return task
-            task.budget = budget
-            if task.status == 'budget_exhausted': task.status, task.stop_reason = 'paused', None
-            self._event(task, 'budget_increased', 'Explicit budget increase; historical usage retained.')
-            self._save(db, task)
+            for member in family(db, task):
+                member.budget = budget
+                if member.status == 'budget_exhausted':
+                    member.status, member.stop_reason = 'paused', None
+                self._event(member, 'budget_increased', 'Explicit family budget increase; historical usage retained.')
+                self._save(db, member)
             return task
 
     def _compute(self, run, task, step, deadline):
@@ -234,7 +250,7 @@ class ResearchTaskExecutor:
                     rank = (bool(categories & set(preferred)), score)
                     ranked.append((rank, evidence.id))
         ranked.sort(key=lambda x: (-x[0][0], -x[0][1], x[1]))
-        remaining = task.budget.max_evidence - task.usage.evidence
+        remaining = task.budget.max_evidence - task.total_usage.evidence
         ids = [eid for _,eid in ranked[:min(3, remaining)]]
         gaps = [] if ids else [humanize('No lexically matching saved evidence; question remains unanswered.')]
         if len(ids) < min(3, len(ranked)):
@@ -249,6 +265,23 @@ class ResearchTaskExecutor:
             if task.status in TERMINAL: return task
             now = self.clock()
             if row['owner'] and row['lease'] > now: return task
+            for member in family(db, task):
+                if member.id == task.id:
+                    continue
+                lease = db.execute('SELECT lease, reserved FROM tasks WHERE id=? AND owner IS NOT NULL', (member.id,)).fetchone()
+                if not lease:
+                    continue
+                if lease['lease'] > now:
+                    raise ValueError('A step is running in another plan. Refresh after it finishes.')
+                member.usage.seconds += lease['reserved']
+                member.status = 'paused'
+                for pending in member.steps:
+                    if pending.status == 'running':
+                        pending.status = 'pending'
+                self._event(member, 'lease_recovered', 'Expired family lease charged.')
+                self._save(db, member)
+                db.execute('UPDATE tasks SET owner=NULL WHERE id=?', (member.id,))
+                task.other_usage.seconds += lease['reserved']
             if expected_step_id is not None:
                 from services.research_decision import decide
                 advice = decide(task)
@@ -268,14 +301,14 @@ class ResearchTaskExecutor:
                 return task
             completed = {s.id for s in task.steps if s.status == 'completed'}
             step = next(s for s in task.steps if s.status == 'pending' and set(s.depends_on) <= completed)
-            if (task.usage.steps >= task.budget.max_steps or task.usage.seconds >= task.budget.max_seconds
-                    or (RESEARCH_SKILLS.resolve(step.tool, step.skill_version).consumes_evidence and task.usage.evidence >= task.budget.max_evidence)):
+            if (task.total_usage.steps >= task.budget.max_steps or task.total_usage.seconds >= task.budget.max_seconds
+                    or (RESEARCH_SKILLS.resolve(step.tool, step.skill_version).consumes_evidence and task.total_usage.evidence >= task.budget.max_evidence)):
                 task.status, task.stop_reason = 'budget_exhausted', 'Execution budget exhausted; explicitly increase budget to continue.'
                 self._event(task, 'budget_exhausted', task.stop_reason)
                 self._save(db, task)
                 return task
             owner = uuid4().hex
-            reserved = min(self.lease_seconds, task.budget.max_seconds - task.usage.seconds)
+            reserved = min(self.lease_seconds, task.budget.max_seconds - task.total_usage.seconds)
             step.status, step.attempts = 'running', step.attempts + 1
             task.status = 'running'
             task.usage.steps += 1
@@ -311,6 +344,7 @@ class ResearchTaskExecutor:
                 done = all(s.status == 'completed' for s in current.steps)
                 current.status = ('incomplete' if any(s.result.gaps for s in current.steps) else 'completed') if done else 'paused'
                 current.stop_reason = 'Plan finished; human semantic review remains required.' if done else None
+            family(db, current)
             self._event(current, current.status, current.stop_reason or f'Checkpoint saved: {step.id}')
             self._save(db, current)
             db.execute('UPDATE tasks SET owner=NULL WHERE id=?', (current.id,))

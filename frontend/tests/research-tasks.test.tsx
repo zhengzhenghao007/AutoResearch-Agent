@@ -137,3 +137,10 @@ test('guided execution checks policy before each checkpoint and stops on gaps',a
  expect(screen.getByText('missing inputs')).toBeInTheDocument();
  expect(researchApi.nextResearchTask).toHaveBeenCalledExactlyOnceWith(task.run_id,task.id,'s1');
 });
+
+test('shows shared plan limits and pause reason',async()=>{
+ vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[{...task,no_progress_rounds:2,other_usage:{steps:4,seconds:2,evidence:3}}]});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ expect(await screen.findByText('4 / 20 attempts')).toBeInTheDocument();
+ expect(screen.getByText(/Guidance paused/)).toBeInTheDocument();
+});

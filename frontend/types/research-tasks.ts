@@ -1,6 +1,7 @@
 export interface TaskBudget {max_steps:number;max_seconds:number;max_evidence:number}
 export interface TaskArtifact {kind:'matrix'|'hypothesis'|'review'|'quality'|'experiment';title:string;text:string;evidence_ids:string[];source_ids:string[];status:'quoted'|'proposal'|'needs_review'|'computed'}
 export interface ResearchTask {
+ other_usage?:{steps:number;seconds:number;evidence:number};no_progress_rounds?:number;
  mode?:'evidence'|'research';parent_task_id?:string|null;
  id:string;run_id:string;question:string;source_sha256:string;created_at:string;updated_at:string;
  status:'ready'|'running'|'paused'|'completed'|'incomplete'|'cancelled'|'budget_exhausted'|'stale'|'failed';

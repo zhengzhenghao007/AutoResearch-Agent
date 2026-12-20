@@ -20,9 +20,9 @@ class Decision(Contract):
 
 
 def decide(task: ResearchTask) -> Decision:
-    steps = max(0, task.budget.max_steps - task.usage.steps)
-    seconds = max(0, task.budget.max_seconds - task.usage.seconds)
-    evidence = max(0, task.budget.max_evidence - task.usage.evidence)
+    steps = max(0, task.budget.max_steps - task.total_usage.steps)
+    seconds = max(0, task.budget.max_seconds - task.total_usage.seconds)
+    evidence = max(0, task.budget.max_evidence - task.total_usage.evidence)
     done = {s.id for s in task.steps if s.status == "completed"}
     gaps = list(dict.fromkeys(g for s in task.steps if s.id in done and s.result for g in s.result.gaps))
 
@@ -41,6 +41,8 @@ def decide(task: ResearchTask) -> Decision:
     }
     if task.status in stops:
         return decision(*stops[task.status])
+    if task.no_progress_rounds >= 2:
+        return decision("review", "Two rounds added no verified quotations. Review the gaps or change the sources before continuing.")
     checked = [s for s in task.steps if s.id in done and s.tool == "inspect_sources" and s.result]
     missing = {s.question_id for s in checked if not s.result.evidence_ids}
     queries = [q.question for q in task.subquestions if q.id in missing]

@@ -76,3 +76,11 @@ class ResearchTask(Contract):
     subquestions: list[TaskQuestion]
     steps: list[TaskStep]
     events: list[TaskEvent] = Field(default_factory=list)
+    other_usage: TaskUsage = Field(default_factory=TaskUsage)
+    no_progress_rounds: int = 0
+
+    @property
+    def total_usage(self):
+        return TaskUsage(steps=self.usage.steps + self.other_usage.steps,
+                         seconds=self.usage.seconds + self.other_usage.seconds,
+                         evidence=self.usage.evidence + self.other_usage.evidence)

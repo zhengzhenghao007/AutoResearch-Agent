@@ -78,3 +78,18 @@ def test_experimental_outlier_preserves_sample_id_and_small_sample_boundary():
             for i,value in enumerate([2, 2, 3, 3, 3, 4, 4, 100])]
     assert outlier_samples(refs) == [refs[-1]]
     assert outlier_samples(refs[:3]) == []
+
+
+def test_replan_shares_real_quotation_allowance_across_modes(tmp_path):
+    store, run = setup(tmp_path)
+    ex = ResearchTaskExecutor(store)
+    root = ex.create(run.id, ResearchTaskCreate(question='coverage', mode='research',
+                                               budget=TaskBudget(max_evidence=1)))
+    assert ex.next(run.id, root.id).usage.evidence == 1
+    child = ex.create(run.id, ResearchTaskCreate(question='coverage', parent_task_id=root.id))
+    assert ex.next(run.id, child.id).status == 'budget_exhausted'
+    ex.increase_budget(run.id, child.id, TaskBudget(max_evidence=2))
+    resumed = ex.next(run.id, child.id)
+    assert resumed.usage.evidence == 1
+    assert resumed.total_usage.evidence == 2
+    assert 'Evidence items: 2 / 2' in render_task_report(build_task_report(resumed, run))
