@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {researchApi} from '@/lib/research-api';
-import type {ResearchTask,TaskBudget} from '@/types/research-tasks';
+import type {ResearchTask,TaskBudget,TaskDecision} from '@/types/research-tasks';
 import type {ResearchRun} from '@/types/research';
 import './research-tasks.css';
 import ResearchReasoning from './ResearchReasoning';
@@ -14,6 +14,7 @@ export default function ResearchTasks(props:Props){return <TaskPanel key={props.
 function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
  const [items,setItems]=useState<ResearchTask[]>([]),[task,setTask]=useState<ResearchTask|null>(null);
  const [question,setQuestion]=useState(topic),[questions,setQuestions]=useState('');
+ const [advice,setAdvice]=useState<TaskDecision|null>(null);
  const [mode,setMode]=useState<'evidence'|'research'>('evidence');
  const [budget,setBudget]=useState<TaskBudget>(defaults);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false),[notice,setNotice]=useState('');
@@ -21,7 +22,7 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
  function accept(value:ResearchTask){
   if(value.run_id!==runId)throw new Error('Task belongs to another research record.');
   if(!active.current)return;
-  setTask(value);setBudget(value.budget);setItems(values=>[value,...values.filter(t=>t.id!==value.id)]);
+  setAdvice(null);setTask(value);setBudget(value.budget);setItems(values=>[value,...values.filter(t=>t.id!==value.id)]);
  }
  useEffect(()=>{
   active.current=true;
@@ -46,6 +47,27 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
   try{const value=await researchApi.researchTasks(runId);if(active.current){if(value.items.some(t=>t.run_id!==runId))throw new Error('Task history does not match this record.');setItems(value.items);if(value.items[0])accept(value.items[0]);setError('');setUncertain(false);}}
   catch(e){if(active.current)setError(errorText(e));}
   finally{lock.current=false;if(active.current)setBusy(false);}
+ }
+ async function guide(follow:boolean){
+  if(!task||lock.current||uncertain||(follow&&readOnly))return;
+  lock.current=true;continuing.current=follow;setBusy(true);setError('');setNotice('');setAdvice(null);
+  let writing=false;
+  try{
+   for(let n=0;n<=200;n++){
+    const d=await researchApi.taskDecision(runId,task.id);
+    if(!active.current)return;
+    if(d.run_id!==runId||d.task_id!==task.id)throw new Error('Suggestion belongs to a different task.');
+    setAdvice(d);
+    if(!continuing.current||d.action!=='run_step'||!d.step_id||n===200)break;
+    writing=true;
+    const value=await researchApi.nextResearchTask(runId,task.id,d.step_id);
+    if(!active.current)return;
+    if(value.id!==task.id)throw new Error('Checkpoint belongs to a different task.');
+    accept(value);writing=false;
+    if(!continuing.current||value.status==='running')break;
+   }
+  }catch(e){if(active.current){setError(errorText(e));setAdvice(null);if(writing)setUncertain(true);}}
+  finally{lock.current=false;continuing.current=false;if(active.current)setBusy(false);}
  }
  async function execute(all:boolean){
   if(!task||lock.current||readOnly||uncertain||!resumable(task))return;
@@ -120,6 +142,16 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
   {task&&<>
    <div className="execution-progress"><label>Overall progress <progress max={task.steps.length||1} value={task.steps.filter(step=>step.status==='completed').length}/></label><p>{task.steps.find(step=>step.status==='running')?.title??task.steps.find(step=>step.status==='pending')?.title??'All available steps finished'}</p></div>
    <div className="task-state"><strong>{task.status.replaceAll('_',' ')}</strong><span>{task.steps.filter(s=>s.status==='completed').length} / {task.steps.length} checkpoints</span><span>{task.usage.steps} / {task.budget.max_steps} attempts</span><span>{task.usage.seconds.toFixed(2)} / {task.budget.max_seconds}s</span><span>{task.usage.evidence} / {task.budget.max_evidence} evidence items</span></div>
+   <div className="task-actions">
+    <button disabled={busy||uncertain} onClick={()=>void guide(false)}>Suggest next step</button>
+    <button disabled={locked||!resumable(task)} onClick={()=>void guide(true)}>Follow offline suggestions</button>
+   </div>
+   {advice&&<aside className="research-notice" aria-label="Offline suggestion">
+    <strong>{advice.action.replaceAll('_',' ')}</strong><p>{advice.reason}</p>
+    <p>Remaining: {advice.remaining_steps} steps · {advice.remaining_seconds.toFixed(2)}s · {advice.remaining_evidence} quotations</p>
+    {advice.queries.length>0&&<><p>Suggested searches · no external requests sent</p><ul>{advice.queries.map(q=><li key={q}>{q}</li>)}</ul></>}
+    {advice.gaps.length>0&&<details><summary>Evidence gaps ({advice.gaps.length})</summary>{advice.gaps.map(g=><p key={g}>{g}</p>)}</details>}
+   </aside>}
    {task.stop_reason&&<p className="research-notice">{task.stop_reason}</p>}
    <button disabled={locked||!question.trim()||!validBudget||items.length>=20} onClick={()=>void action(()=>researchApi.createResearchTask(runId,{question:question.trim(),subquestions,budget,mode,parent_task_id:task.id}))}>Replan with current question</button>
    <div className="task-actions" aria-label="Research task reports"><button disabled={busy} onClick={()=>void downloadReport('markdown')}>Download task report (Markdown)</button><button disabled={busy} onClick={()=>void downloadReport('json')}>Download task report (JSON)</button></div>

@@ -137,7 +137,12 @@ def test_api_uses_existing_workflow_and_run_binding(tmp_path):
         task_id = response.json()['id']
         assert client.get(prefix).json()['items'][0]['id'] == task_id
         assert client.get(prefix+'/'+task_id).status_code == 200
-        assert client.post(prefix+'/'+task_id+'/next').json()['usage']['steps'] == 1
+        advice = client.get(prefix+'/'+task_id+'/decision').json()
+        assert advice['action'] == 'run_step'
+        assert client.get(prefix+'/'+task_id+'/decision').json() == advice
+        guarded = prefix+'/'+task_id+'/next?expected_step_id='+advice['step_id']
+        assert client.post(guarded).json()['usage']['steps'] == 1
+        assert client.post(guarded).status_code in (400, 409, 422)
         assert client.post(prefix+'/'+task_id+'/budget', json={'max_steps':25,'max_seconds':60,'max_evidence':30}).status_code == 200
         assert client.post(prefix+'/'+task_id+'/cancel').json()['status'] == 'cancelled'
     finally:

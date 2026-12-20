@@ -11,3 +11,10 @@ export interface ResearchTask {
  events:{at:string;type:string;message:string}[];
 }
 export interface CreateResearchTask {mode?:'evidence'|'research';parent_task_id?:string;question:string;subquestions:string[];budget:TaskBudget}
+
+export interface TaskDecision {
+ run_id:string;task_id:string;step_id:string|null;
+ action:'run_step'|'wait'|'refresh_sources'|'cancelled'|'failed'|'review'|'suggest_search'|'increase_budget';
+ reason:string;queries:string[];gaps:string[];
+ remaining_steps:number;remaining_seconds:number;remaining_evidence:number;
+}

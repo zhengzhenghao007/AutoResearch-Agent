@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import ResearchTasks from '@/components/ResearchTasks';
 import {researchApi} from '@/lib/research-api';
 import type {ResearchTask} from '@/types/research-tasks';
-vi.mock('@/lib/research-api',()=>({researchApi:{researchTasks:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{researchTasks:vi.fn(),taskDecision:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
 const task:ResearchTask={id:'a'.repeat(32),run_id:'b'.repeat(32),question:'How do missing inputs affect coverage?',source_sha256:'hash',created_at:'2026-10-28',updated_at:'2026-10-28',status:'ready',stop_reason:null,budget:{max_steps:20,max_seconds:60,max_evidence:30},usage:{steps:0,seconds:0,evidence:0,input_tokens:0,output_tokens:0,cost_usd:0},subquestions:[{id:'q1',question:'What fails with missing inputs?',requirements:['Find source quotations']}],steps:[{id:'s1',question_id:'q1',title:'Inspect source evidence',tool:'retrieve',depends_on:[],status:'pending',attempts:0,input_sha256:'hash',result:null}],events:[]};
 beforeEach(()=>{vi.resetAllMocks();vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[task]});vi.mocked(researchApi.researchTask).mockResolvedValue(task);});
 
@@ -125,4 +125,15 @@ test('shows workflow output with evidence links and withholds stale artifacts',a
  render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
  await screen.findByText('What fails with missing inputs?');
  expect(screen.queryByText('Measurement drift')).not.toBeInTheDocument();
+});
+
+test('guided execution checks policy before each checkpoint and stops on gaps',async()=>{
+ const d={run_id:task.run_id,task_id:task.id,step_id:'s1',action:'run_step' as const,reason:'Retrieve',remaining_steps:20,remaining_seconds:60,remaining_evidence:30,gaps:[],queries:[]};
+ vi.mocked(researchApi.taskDecision).mockResolvedValueOnce(d).mockResolvedValueOnce({...d,step_id:null,action:'suggest_search',reason:'No verified evidence',queries:['missing inputs']});
+ vi.mocked(researchApi.nextResearchTask).mockResolvedValue({...task,status:'paused'});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Follow offline suggestions'}));
+ expect(await screen.findByText('No verified evidence')).toBeInTheDocument();
+ expect(screen.getByText('missing inputs')).toBeInTheDocument();
+ expect(researchApi.nextResearchTask).toHaveBeenCalledExactlyOnceWith(task.run_id,task.id,'s1');
 });

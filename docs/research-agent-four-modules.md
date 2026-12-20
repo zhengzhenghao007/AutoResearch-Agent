@@ -153,3 +153,11 @@ python -m evaluation.research_quality score examples/research-execution/results.
 在 Reading & Evidence 展开 Evidence quality report，选择 score.json。表格显示两种方法的审核覆盖率、严格支持率、Recall@6 和配对变化（百分点），附有效问题数和轮数。Unavailable 表示缺少有效观察值。面板展示导入文件中的汇总与快照标识，不验证报告来源，不会将外部报告绑定到当前项目或改变文稿批准状态。
 
 在 Writing 编辑器，逐段检查引用数量、缺失引用和当前修订最近一次模型评审的状态。展开状态可读理由。文稿有未保存改动或来源快照过期时，段落不显示旧模型意见。模型评审不等于独立人工裁定。
+
+## P7 离线决策第一版
+
+在 Library 的 Research tasks 选择已保存计划。Suggest next step 只读检查当前来源快照、状态、预算与依赖，显示下一步、剩余额度和证据缺口。Follow offline suggestions 在每个检查点前重新询问策略，携带 expected_step_id 提交；服务端在申请执行租约前核对步骤，并把采用的建议写入任务事件。Pause after this step 停止后续请求。原有 Continue task 仍按原计划执行。
+
+证据模式会核查其他子问题，再列出没有有效引文的检索建议。研究模式在来源核验未找到有效引文时暂停引导，不自动进入综合分析。建议检索词来自未解决子问题，不会发往外部服务。来源变更时应重新规划；遇到运行中的步骤先刷新，已中断的过期租约可用原 Run next step 恢复。语义可信度仍需人工确认。
+
+当前只使用单任务预算。新计划尚未共享父计划额度，未实现外部自动补检或跨轮无新增停止策略。

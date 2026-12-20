@@ -241,7 +241,7 @@ class ResearchTaskExecutor:
             gaps.append(humanize('Evidence budget truncated matching quotations; coverage is partial.'))
         return TaskResult(evidence_ids=ids, gaps=gaps, summary=humanize('Lexical term-overlap retrieval selected {count} quotations; not semantic verification.').format(count=len(ids)))
 
-    def next(self, run_id, task_id):
+    def next(self, run_id, task_id, *, expected_step_id=None):
         run = self.store.load(run_id)
         with self._db() as db:
             task, row = self._read(db, run_id, task_id)
@@ -249,6 +249,11 @@ class ResearchTaskExecutor:
             if task.status in TERMINAL: return task
             now = self.clock()
             if row['owner'] and row['lease'] > now: return task
+            if expected_step_id is not None:
+                from services.research_decision import decide
+                advice = decide(task)
+                if advice.action != "run_step" or advice.step_id != expected_step_id:
+                    raise ValueError("Suggested step changed. Refresh the task before continuing.")
             if row['owner']:
                 # A lost worker is charged its full reservation, so crashes cannot reset budgets.
                 task.usage.seconds += row['reserved']
@@ -274,6 +279,8 @@ class ResearchTaskExecutor:
             step.status, step.attempts = 'running', step.attempts + 1
             task.status = 'running'
             task.usage.steps += 1
+            if expected_step_id is not None:
+                self._event(task, 'decision', advice.reason)
             self._event(task, 'step_started', step.id)
             self._save(db, task)
             db.execute('UPDATE tasks SET owner=?,started=?,lease=?,reserved=? WHERE id=?', (owner, now, now+reserved, reserved, task.id))

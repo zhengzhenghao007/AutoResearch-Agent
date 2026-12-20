@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 from backend.app.api.research import get_workflow, invoke
 from schemas.research_tasks import ResearchTask, ResearchTaskCreate, TaskBudget
-from services.research_tasks import ResearchTaskExecutor
+from services.research_tasks import ResearchTaskExecutor, task_source_hash
+from services.research_decision import Decision, decide
 from services.research_task_reports import build_task_report, render_task_report
 from workflow.evidence_workflow import EvidenceWorkflow
 
@@ -45,8 +46,8 @@ def task_report(run_id: str, task_id: str, flow: Flow, format: Literal['json', '
     return invoke(export)
 
 @router.post('/{task_id}/next', response_model=ResearchTask)
-def next_task(run_id: str, task_id: str, flow: Flow):
-    return invoke(lambda: ResearchTaskExecutor(flow.store).next(run_id, task_id))
+def next_task(run_id: str, task_id: str, flow: Flow, expected_step_id: str | None = None):
+    return invoke(lambda: ResearchTaskExecutor(flow.store).next(run_id, task_id, expected_step_id=expected_step_id))
 
 @router.post('/{task_id}/cancel', response_model=ResearchTask)
 def cancel_task(run_id: str, task_id: str, flow: Flow):
@@ -55,3 +56,12 @@ def cancel_task(run_id: str, task_id: str, flow: Flow):
 @router.post('/{task_id}/budget', response_model=ResearchTask)
 def increase_budget(run_id: str, task_id: str, request: TaskBudget, flow: Flow):
     return invoke(lambda: ResearchTaskExecutor(flow.store).increase_budget(run_id, task_id, request))
+
+@router.get('/{task_id}/decision', response_model=Decision)
+def task_decision(run_id: str, task_id: str, flow: Flow):
+    def suggest():
+        task = ResearchTaskExecutor(flow.store).snapshot(run_id, task_id)
+        if task.source_sha256 != task_source_hash(flow.store.load(run_id), task.mode):
+            task = task.model_copy(update={'status': 'stale'})
+        return decide(task)
+    return invoke(suggest)
