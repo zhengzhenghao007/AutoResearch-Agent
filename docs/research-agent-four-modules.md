@@ -141,3 +141,15 @@ python -m evaluation.quality_review compare old.json new.json final.json --allow
 在 Reading & Evidence 展开 Blind evidence review，选择由 blind 或 pool 生成的 JSON。核对问题、引文、页码和当前记录中的匹配原文。若来源缺失或文字不匹配，请打开原始资料核查。填写 Reviewer、Verdict 和 Reason 后可跳转下一条待审项。Export review 导出可由 score 或 merge 读取的 JSON。切换项目或刷新前务必导出，浏览器不向服务端上传审核包。
 
 独立裁定时先导入空白包，再选择首次 merge 生成的审计 JSON。界面按 uid 顺序核对后仅显示 disputed 条目。导出的 decision.json 用作 --decision。界面统计审核进度，最终快照、角色与评分校验由 Python 工具执行。
+
+## 计分报告和文稿证据状态
+
+用以下命令在项目根目录生成 JSON。review.json 可以是单人审核包或已合并的审核包。只有在审核者提供金标准后才添加 --gold gold.json。
+
+```powershell
+python -m evaluation.research_quality score examples/research-execution/results.json review.json | Set-Content -Encoding utf8 score.json
+```
+
+在 Reading & Evidence 展开 Evidence quality report，选择 score.json。表格显示两种方法的审核覆盖率、严格支持率、Recall@6 和配对变化（百分点），附有效问题数和轮数。Unavailable 表示缺少有效观察值。面板展示导入文件中的汇总与快照标识，不验证报告来源，不会将外部报告绑定到当前项目或改变文稿批准状态。
+
+在 Writing 编辑器，逐段检查引用数量、缺失引用和当前修订最近一次模型评审的状态。展开状态可读理由。文稿有未保存改动或来源快照过期时，段落不显示旧模型意见。模型评审不等于独立人工裁定。

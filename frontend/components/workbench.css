@@ -159,3 +159,9 @@
 .quality-review input,.quality-review select,.quality-review textarea {max-width:100%;min-width:0}
 .quality-review progress {width:100%;accent-color:#177265}
 .quality-nav {display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
+.quality-scores {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.quality-scores :is(td,th) {padding:.65rem;text-align:right;border-bottom:1px solid #9baaa966;white-space:nowrap}
+.quality-scores th:first-child,.quality-scores caption {text-align:left}
+.quality-scores small {display:block;margin-top:.2rem}
+.claim-state {display:flex;gap:.5rem 1.2rem;flex-wrap:wrap;font-size:.88rem;border-left:3px solid #398878;padding:.4rem .8rem;margin-block:.5rem}
+.claim-state summary {cursor:pointer}

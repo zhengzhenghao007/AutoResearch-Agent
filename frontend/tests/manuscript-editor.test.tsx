@@ -95,3 +95,14 @@ test('approval sends the exact review count the human saw',async()=>{
  await userEvent.click(screen.getByRole('button',{name:'Approve current manuscript'}));
  expect(researchApi.approveManuscript).toHaveBeenCalledWith('run','r1','Human','Reviewed offline',0);
 });
+test('shows current model findings inline and hides them on editing',async()=>{
+ const review={id:'m',revision_id:'r1',content_sha256:'content',input_sha256:'hash',model:'test',created_at:'today',scientific_validation:'not_assessed' as const,contradictions:[],findings:[{sentence_id:'s1',status:'uncertain' as const,rationale:'Check method'}]};
+ vi.mocked(researchApi.manuscript).mockResolvedValue({...state,reviews:[review]});
+ render(<ManuscriptEditor runId="run" revision={1}/>);
+ expect(await screen.findByText('Model assessment: uncertain')).toBeInTheDocument();
+ await userEvent.click(screen.getByText('Model assessment: uncertain'));
+ expect(await screen.findByText('Check method')).toBeInTheDocument();
+ await userEvent.type(screen.getByLabelText('Sentence s1'),'x');
+ expect(screen.queryByText('Model assessment: uncertain')).toBeNull();
+ expect(screen.getByText('Draft changed · review after saving')).toBeInTheDocument();
+});
