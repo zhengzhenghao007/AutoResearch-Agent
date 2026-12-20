@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { researchApi } from '@/lib/research-api';
 import type { ResearchHistory, ResearchRun } from '@/types/research';
 import { sourcePdf } from './EvidenceViewer';
+import QualityReview from './QualityReview';
 import ReadingDesk from './ReadingDesk';
 import ResearchOverview from './ResearchOverview';
 import ResearchTasks from './ResearchTasks';
@@ -191,7 +192,7 @@ export default function EvidenceWorkspace({jobsEnabled=false,readOnly=false,onLe
       </div>
       {run&&<>
        <div id="stage-tasks" hidden={stage!=='tasks'}><h2>Research execution</h2><p className="research-meta">{run.research_goal||projectName(run)}</p>{tasksOpen&&<ResearchTasks key={`${run.id}:${run.research_goal??''}`} runId={run.id} topic={run.research_goal??''} papers={run.papers} readOnly={readOnly} onEvidence={id=>showEvidence(id)}/>}</div>
-       <div id="stage-reading" hidden={stage!=='reading'}><ReadingDesk key={`${run.id}:${readingVisit}`} run={run} focusEvidence={focusEvidence} focusSource={focusSource} onFocus={setFocusEvidence} readOnly={readOnly} onDirection={text=>{void recordAnnotation(id=>researchApi.updateProject(id,{project_name:projectName(run),research_goal:text,expected_project_name:run.project_name??null,expected_research_goal:run.research_goal??''})).catch(error=>setError(message(error)));}}/>
+       <div id="stage-reading" hidden={stage!=='reading'}><QualityReview key={run.id} papers={run.papers}/><ReadingDesk key={`${run.id}:${readingVisit}`} run={run} focusEvidence={focusEvidence} focusSource={focusSource} onFocus={setFocusEvidence} readOnly={readOnly} onDirection={text=>{void recordAnnotation(id=>researchApi.updateProject(id,{project_name:projectName(run),research_goal:text,expected_project_name:run.project_name??null,expected_research_goal:run.research_goal??''})).catch(error=>setError(message(error)));}}/>
         <details className="research-advanced"><summary>Advanced review: source checks and claim categories</summary><p>{run.review.scope}</p>{run.review.issues.map((issue,i)=><p key={i}>{issue}</p>)}{!busy&&<ClaimReview runId={run.id} revision={revision}/>}<fieldset disabled={readOnly} className="research-fieldset"><SemanticReview key={`semantic:${run.id}`} run={run} revision={revision} blocked={busy}/><CategoryRevisions key={`categories:${run.id}`} run={run} busy={busy} onSave={(claim,category,reason)=>recordAnnotation(id=>researchApi.reviseCategory(id,claim,category,reason))}/></fieldset></details>
        </div>
        <div id="stage-compare" hidden={stage!=='compare'}><ComparisonTable readOnly={readOnly} run={run} onEvidence={showEvidence} selectedIds={compareIds} onSelection={setCompareIds}/></div>

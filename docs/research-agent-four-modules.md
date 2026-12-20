@@ -1,0 +1,143 @@
+# AutoResearch-Agent 四个核心模块研发大纲
+
+2026-12-20 · 设计草案 · 以下新增接口、文件名和验收条件均为提议。首版面向本地单人工作台和可重复的计算实验。
+
+## 目标与示例
+
+让研究者看清系统为什么继续检索、哪些证据会推翻假设、下一次实验能检验什么，以及别人能否复现结果。
+
+用仓库自身的证据检索做首个示范课题：在每题最多返回六段引文时，按子问题检索能否比按论文轮流抽取找回更多关键证据？
+
+1. 决策器发现缺少比较基线和人工标签。前者生成补检任务，后者进入待标注队列。
+2. 创新性模块查找已有的子问题分解和多文档证据检索方法，记录最相近方案。若已有同类方法，把目标改为在指定语料上复现其效果，保留原假设。
+3. 评测模块冻结题目、语料与人工认可的证据集合。实验模块用相同输入和引文预算运行两种方法，评测模块分别计分。
+4. 工作台展示逐题差异、漏检证据和复跑记录。没有人工标签时只能报告运行状态和输出差异，不能宣布方法更优。
+
+现有 [三篇论文案例](../examples/research-execution/README.md) 可用于联调。题目和同义词已公开，正式验证需另设未参与调参的留出集。
+
+## 一、自主研究决策
+
+**用户入口**　在 Library 的 Research tasks 中增加“建议下一步”“按预算继续”和决策历史。默认保持离线。用户可为单次任务开启外部检索并限制次数。
+
+**核心功能**　将问题拆成可验证子问题，为每项声明所需证据。按缺口选择本地查找、补检、核对冲突、请求标注、提出实验或停止。展示依据、预期收益、剩余额度和停止原因。
+
+**实现方法**
+
+- 复用 [ResearchTaskExecutor](../services/research_tasks.py) 的租约、步骤检查点和预算。新增 services/research_decision.py，输入当前证据快照、未解决问题、权限和累计用量，输出 Decision，包含动作、依据 ID、参数、预算上限和停止条件。
+- 首版用规则选择动作。来源失效先重新核验，有冲突先查适用条件，缺少证据才扩大检索。后续模型可提议动作，执行器统一核验工具白名单、参数、权限与预算。
+- 通过 [multi_search](../services/multi_source_search.py) 返回候选，沿用现有筛选与入库流程。新来源形成新快照，保留父计划，整条任务链共享预算。相同快照、动作和参数只提交一次。外部调用结果未知时先对账，避免重复付费。
+- 连续两轮无新增可用证据时暂停并列出缺口。预算耗尽、用户取消或需要人工判断分别记录，均不得标记为研究成功。
+
+**验收**　固定模拟检索响应，覆盖补检成功、无新增、来源变更、断点恢复和预算耗尽。默认模式外部请求为零。恢复后已完成步骤不重复执行。
+
+**参考**　[Open Deep Research](https://github.com/langchain-ai/open_deep_research) 的研究任务分工和汇总流程。先沿用现有执行器，减少双重状态管理。
+
+## 二、科研质量评测
+
+**用户入口**　在 Reading & Evidence 增加盲审队列，在 Writing 展示逐条主张的证据状态。项目报告分列工程回归、人工质量和模型辅助评判。
+
+**核心功能**　核对引文位置、语义支持、限定条件、跨论文可比性及遗漏证据。允许审核者标记支持、部分支持、矛盾、无关或无法判断，并保存理由和分歧。
+
+**实现方法**
+
+- 扩展 [evaluate_evidence.py](../evaluation/evaluate_evidence.py)，复用现有人工审核包。新增 evaluation/research_quality.py，将问题、主张、页码、引文、语料哈希、评审人和规则版本绑定。来源或主张变更后旧判断仅供历史查询。
+- 盲审隐藏方法名，按同一问题与引文去重。争议条目交第二人复核。模型可推荐标签，不能写入人工金标准。测试集标签与执行器隔离。
+- 定位准确率按正确定位条数除以已核验定位条数计算。严格支持率按完全支持条数除以已裁定且可判断的主张数计算，另报无法判断数与审核覆盖率。Recall@6 按每题前六条命中的去重金标准证据数除以该题金标准总数，再对有效题取平均。
+- 分母为空时返回 null 并列出原因。CI 分开报告固定样例回归与质量变化，仅在数据版本相同、审核覆盖满足预设条件时比较质量。
+
+**验收**　用手算样例验证重复引文、部分支持、零分母、分歧和过期标签。保留当前七条未审核样例的空指标行为。另用独立测试夹具验证计分，不将测试标签写入真实审核记录。
+
+**参考**　[Ragas](https://github.com/explodinggradients/ragas) 的检索与回答分项评测，结合本项目的页码溯源和人工裁定。
+
+## 三、创新性验证
+
+**用户入口**　在 Compare 增加“查找相似工作”。研究者可编辑拟议贡献、检索式和时间范围，逐篇查看相同点、差异和反例。
+
+**核心功能**　区分问题、方法、数据、评价指标和适用条件上的差异。输出最相近工作、已覆盖部分、待验证差异及检索盲区。
+
+**实现方法**
+
+- 扩展 [research_investigation.py](../services/research_investigation.py)，新增 services/novelty_review.py。将候选贡献拆成结构化要素，生成同义词、方法别名和反例检索式。保存检索源、时间、查询、结果数、失败状态和截止日期。
+- 先检索本地文献，再按授权调用多源搜索。复用 DOI、arXiv 标识与来源去重。首版用关键词和字段匹配排序，后续用向量重排及引用网络扩展。排序分数仅用于确定阅读顺序。
+- 对候选逐项建立差异表，每个判断绑定原文证据。摘要只能提供初筛线索。检索失败、仅有摘要、全文证据不足均单独标记。未找到近似工作时报告检索范围，不推断全球首创。
+- 发现高度重合时将对应证据交回决策器，建议复现、调整研究问题或缩小贡献声明，保留用户原始版本。
+
+**验收**　构造同一论文不同版本、换名同方法、同题不同方法、仅摘要、外部源超时五类样例。检查去重、差异依据及不确定性。使用人工确认的相近论文集合评估前十条召回率。
+
+**参考**　[The AI Scientist](https://github.com/SakanaAI/AI-Scientist) 的研究想法生成与相似工作核查流程。将检索证据和最终判断分开保存。
+
+## 四、自动实验与复现
+
+**用户入口**　在 Data & Figures 增加实验方案、运行记录、对照比较及“按原配置复跑”。支持从研究假设创建实验，结果经确认后插入文稿。
+
+**核心功能**　预先确定基线、变量、指标、数据划分、种子、重复次数和容差。保存失败运行、日志、结果和可下载的复现清单。
+
+**实现方法**
+
+- 新增 schemas/experiment_run.py 和 services/experiment_runner.py。ExperimentSpec 固定模板版本、输入哈希、参数、运行环境、资源限制和成功判据。每次执行生成独立 attempt_id，复跑关联原记录。
+- 首版仅支持仓库内审核过的两个检索模板。复用 [后台任务](../services/research_jobs.py) 的任务管理机制，使用独立工作进程、只读输入、独立输出目录、超时取消和输出大小限制。禁止传入任意命令。未来执行外部代码须另建默认断网、无凭据、有资源配额的隔离环境。
+- 校验结果结构和有限数值后，适配 [实验导入与报告](../services/experiments.py)。保存代码版本、未提交改动摘要、依赖锁、运行平台、输入文件哈希、种子、原始输出与日志。必要输入无法重建时明确标记不可完整复现。
+- 确定性任务比较规范化输出哈希，浮点结果按预先声明的容差比较。按题配对报告两种方法的差值，保留失败样本。小样本报告描述性结果，不外推总体效果。
+
+**验收**　同一配置可复跑并追溯。数据变更触发版本提示。超时、取消、异常输出和缺失依赖均留下失败记录，不污染已成功结果。报告中的数字能回查到具体运行和输入。
+
+**参考**　[MLflow Tracking](https://github.com/mlflow/mlflow) 的运行记录、参数和产物管理，以及 [DVC](https://github.com/treeverse/dvc) 的数据版本与流水线复现。首版使用本地存储，后续按需增加适配器。
+
+## 模块交接与开发顺序
+
+四个模块沿用研究记录 run_id，通过 task_id、snapshot_hash 和上游产物 ID 关联。新增版本化记录，保留旧结果。输入变更只把受影响的下游结果标为过期。后台任务完成后重新校验输入版本再提交。
+
+| 阶段 | 交付物 | 进入下一阶段的条件 |
+|---|---|---|
+| 1 评测基线 | 标签导入、计分、盲审和固定样例 | 手算结果一致，未审核数据不产生质量分 |
+| 2 决策循环 | 决策记录、预算、补检和停止 | 离线模拟可回放，重复请求不重复提交 |
+| 3 相似工作 | 检索日志、差异表、反例回传 | 已知同类方法被识别，来源失败不会误报创新 |
+| 4 实验复现 | 两个模板、运行清单、配对报告 | 从研究问题到复跑结果全程可追溯 |
+
+每阶段先写失败用例，再实现服务、持久化和界面。建议分别新增 tests/test_research_quality.py、tests/test_research_decision.py、tests/test_novelty_review.py、tests/test_experiment_runner.py，最终增加跨模块集成用例。CI 使用固定响应和小型本地语料，真实网络与付费模型另行评测。
+
+首个可交付版本应允许用户从示范课题出发，查看每次决策依据、审阅相近论文、运行两种方法并复现差异。专家标签尚未就绪时，流程仍可演示，科学效果保持待验证。
+
+## P6 离线盲审
+
+在仓库根目录运行。输入使用研究任务评测的 results.json。新生成的独立盲审包不含方法名，保留原有 results-human-review.json 不变。
+
+```powershell
+python -m evaluation.research_quality blind examples/research-execution/results.json review.json
+python -m evaluation.research_quality score examples/research-execution/results.json review.json
+```
+
+审核者对照语料原页，只填写 reviewer、reason 和 verdict，保留条目顺序。可选值为 support（完整支持）、partial（部分支持）、contradiction（矛盾）、unrelated（无关）、unclear（无法判断）。未审保留 null。这里判断引文对题目的支持程度，不能代替文稿主张审核。
+
+可给 score 追加 --gold gold.json。文件结构为 {"snapshot_hash":"复制盲审包中的值","cases":{"题目ID":["证据ID"]}}，须由审核者独立提供完整相关证据集，包含检索未命中的证据。每轮每方法取前六个位置后去重计算召回。无金标准时召回为空，无可判定标签时严格支持率为空。文件哈希用于追踪版本，不认证审核者身份。
+
+## 源码参考与本地取舍（2026-12-20）
+
+- P6 [Ragas EvaluationResult](https://github.com/vibrantlabsai/ragas/blob/main/src/ragas/dataset_schema.py) 保留逐项分数并按指标聚合。本地 score 同时输出 rows 和 summary。先在同题内平均有效轮次，再对题目等权平均，附有效题数 questions 和有效轮数 observations。无有效值返回 null。
+- P6 [MLflow MetricThreshold](https://mlflow.org/docs/latest/api_reference/_modules/mlflow/models/evaluation/validation.html) 区分绝对阈值与相对基线的变化。本地 paired_delta 是同题同轮 executor 减 baseline，再按题宏平均。严格支持率差值要求双方审核覆盖率均为 1。单方法均值可含部分审核，不能直接相减替代配对差值。跨版本严格支持率比较见下文。
+- P7 [Open Deep Research](https://github.com/langchain-ai/open_deep_research/blob/main/src/open_deep_research/deep_researcher.py) 将 supervisor 和 supervisor_tools 分开。计划让决策器只提议动作，由已有执行器落实权限与预算。
+- P8 [AI Scientist](https://github.com/SakanaAI/AI-Scientist/blob/main/ai_scientist/generate_ideas.py) 通过 check_idea_novelty 调用论文搜索。计划保留多轮查询和反例原文，检索失败单列。
+- P9 [DVC reproduce](https://github.com/treeverse/dvc/blob/main/dvc/repo/reproduce.py) 将依赖图规划 plan_repro 与单阶段执行分开。计划根据上游输入版本决定哪些步骤需复跑。
+
+以上为设计参考，未引入外部项目依赖。
+
+## P6 双人盲审与跨版本比较
+
+从两个研究任务结果报告生成共同盲审包。两名审核人各自拿到一份 pool.json 副本，独立填写为 a.json、b.json。输出文件使用新路径，避免覆盖历史记录。
+
+```powershell
+python -m evaluation.quality_review pool old.json new.json pool.json
+python -m evaluation.quality_review merge old.json a.json b.json initial.json --other new.json > initial-audit.json
+python -m evaluation.quality_review merge old.json a.json b.json final.json --other new.json --decision judge.json > final-audit.json
+python -m evaluation.quality_review compare old.json new.json final.json --allowed-drop 0
+```
+
+首次合并保留每条原始意见与理由。pending 表示缺少意见，agreed 表示一致，disputed 表示有分歧。第三人使用空白 pool.json 副本，仅填写 disputed 对应的 uid，保存为 judge.json。裁定后为 resolved。无分歧可直接比较 initial.json。单报告审核可用原 blind 命令生成两份副本，merge 时省略 --other。审核者姓名仅做去空格及大小写检查，不提供身份认证。审计文件含审核人信息，应单独保管。
+
+比较要求语料、问题和轮次一致。两版共用同一批标签。仅比较 executor 严格支持率，所有轮次都须审核完且有可判定项。每题先平均各轮，再按题等权平均。允许下降量为 0 到 1 的绝对值，默认 0。退出码 0 表示在容差内，1 表示回退，2 表示证据不足。自动化调用须同时检查 JSON 状态，命令行错误也可能返回非零。空检索结果会阻止通过，需检查对应题目。
+
+## 工作台盲审入口
+
+在 Reading & Evidence 展开 Blind evidence review，选择由 blind 或 pool 生成的 JSON。核对问题、引文、页码和当前记录中的匹配原文。若来源缺失或文字不匹配，请打开原始资料核查。填写 Reviewer、Verdict 和 Reason 后可跳转下一条待审项。Export review 导出可由 score 或 merge 读取的 JSON。切换项目或刷新前务必导出，浏览器不向服务端上传审核包。
+
+独立裁定时先导入空白包，再选择首次 merge 生成的审计 JSON。界面按 uid 顺序核对后仅显示 disputed 条目。导出的 decision.json 用作 --decision。界面统计审核进度，最终快照、角色与评分校验由 Python 工具执行。

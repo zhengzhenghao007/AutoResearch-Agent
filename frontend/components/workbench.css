@@ -151,3 +151,11 @@
 .workbench .reading-context {max-height:85vh;overflow:auto;padding:20px;}
 .workbench .job-progress {border-top:1px solid var(--border);margin:20px 0;padding:8px 0;}
 @media(max-width:760px) {.workbench .reading-extracts{max-height:380px;}.workbench .reading-context{max-height:none;overflow:visible;padding:14px;}}
+
+.quality-review {margin-block: 1rem; border-block: 1px solid #9baaa966; padding-block: .85rem; overflow-wrap: anywhere}
+.quality-review summary {cursor:pointer; font-weight:600}
+.quality-review fieldset {min-width:0; border:0; padding:0; display:grid; gap:.75rem}
+.quality-review label {display:grid; gap:.35rem; min-width:0}
+.quality-review input,.quality-review select,.quality-review textarea {max-width:100%;min-width:0}
+.quality-review progress {width:100%;accent-color:#177265}
+.quality-nav {display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
