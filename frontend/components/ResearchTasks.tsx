@@ -4,6 +4,7 @@ import {researchApi} from '@/lib/research-api';
 import type {ResearchTask,TaskBudget,TaskDecision} from '@/types/research-tasks';
 import type {ResearchRun} from '@/types/research';
 import './research-tasks.css';
+import GapSearch from './GapSearch';
 import ResearchReasoning from './ResearchReasoning';
 
 type Props={runId:string;topic:string;papers?:ResearchRun['papers'];readOnly?:boolean;onEvidence?:(id:string)=>void};
@@ -151,7 +152,7 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
    {advice&&<aside className="research-notice" aria-label="Offline suggestion">
     <strong>{advice.action.replaceAll('_',' ')}</strong><p>{advice.reason}</p>
     <p>Remaining: {advice.remaining_steps} steps · {advice.remaining_seconds.toFixed(2)}s · {advice.remaining_evidence} quotations</p>
-    {advice.queries.length>0&&<><p>Suggested searches · no external requests sent</p><ul>{advice.queries.map(q=><li key={q}>{q}</li>)}</ul></>}
+    {advice.queries.length>0&&<><p>Suggested searches · offline until approved</p><ul>{advice.queries.map(q=><GapSearch key={q} query={q} runId={runId} taskId={task.id} snapshot={task.source_sha256} disabled={locked}/>)}</ul></>}
     {advice.gaps.length>0&&<details><summary>Evidence gaps ({advice.gaps.length})</summary>{advice.gaps.map(g=><p key={g}>{g}</p>)}</details>}
    </aside>}
    {task.stop_reason&&<p className="research-notice">{task.stop_reason}</p>}

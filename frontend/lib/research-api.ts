@@ -91,6 +91,7 @@ export const researchApi = {
   researchTasks:(id:string)=>request<{items:ResearchTask[]}>(`/runs/${encodeURIComponent(id)}/tasks`),
   createResearchTask:(id:string,body:CreateResearchTask)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks`,json(body)),
   researchTask:(id:string,taskId:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}`),
+  supplement:(id:string,taskId:string,snapshot:string,query:string,sources:SearchProvider[])=>request<SearchBatch>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/supplement`,json({approved:true,source_sha256:snapshot,query,sources,limit:5})),
   taskDecision:(id:string,taskId:string)=>request<TaskDecision>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/decision`,{cache:"no-store"}),
   nextResearchTask:(id:string,taskId:string,step?:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/next${step?"?expected_step_id="+encodeURIComponent(step):""}`,json({})),
   cancelResearchTask:(id:string,taskId:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`,json({})),

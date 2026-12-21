@@ -6,6 +6,7 @@ from backend.app.api.research import get_workflow, invoke
 from schemas.research_tasks import ResearchTask, ResearchTaskCreate, TaskBudget
 from services.research_tasks import ResearchTaskExecutor, task_source_hash
 from services.research_decision import Decision, decide
+from services.research_supplement import SupplementRequest, supplement
 from services.research_task_reports import build_task_report, render_task_report
 from workflow.evidence_workflow import EvidenceWorkflow
 
@@ -65,3 +66,8 @@ def task_decision(run_id: str, task_id: str, flow: Flow):
             task = task.model_copy(update={'status': 'stale'})
         return decide(task)
     return invoke(suggest)
+
+
+@router.post('/{task_id}/supplement')
+def task_supplement(run_id: str, task_id: str, request: SupplementRequest, flow: Flow):
+    return invoke(lambda: supplement(flow.store, run_id, task_id, request))

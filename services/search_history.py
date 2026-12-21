@@ -1,4 +1,5 @@
 """Append-only search history scoped to the research store and run."""
+import hashlib
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -15,12 +16,33 @@ def database(store):
         yield db
 
 
-def search_and_save(store, run_id, request, search=multi_search):
+def search_and_save(store, run_id, request, search=multi_search, *, authorization=None):
     store.load(run_id)
     batch = SearchBatch(run_id=run_id, request=request, sources=[], groups=[],
                         scope='Search started. If interrupted, run a new search after the cooldown.')
     with database(store) as db:
         db.execute('BEGIN IMMEDIATE')
+        if authorization:
+            root, task_id, snapshot = authorization
+            db.execute("""CREATE TABLE IF NOT EXISTS supplements(
+                run_id TEXT, root TEXT, task_id TEXT, snapshot TEXT, fingerprint TEXT,
+                calls INTEGER, batch_id TEXT, PRIMARY KEY(run_id,root,snapshot,fingerprint))""")
+            fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+            prior = db.execute("""SELECT batch_id FROM supplements WHERE
+                run_id=? AND root=? AND snapshot=? AND fingerprint=?""",
+                (run_id, root, snapshot, fingerprint)).fetchone()
+            if prior:
+                saved = db.execute("SELECT data FROM batches WHERE run_id=? AND id=?", (run_id, prior[0])).fetchone()
+                previous = SearchBatch.model_validate_json(saved[0]) if saved else None
+                if not previous or not previous.sources:
+                    raise ValueError("Search outcome unknown. Check saved searches before proceeding.")
+                return previous
+            used = db.execute("SELECT COALESCE(SUM(calls),0) FROM supplements WHERE run_id=? AND root=?",
+                              (run_id, root)).fetchone()[0]
+            if used + len(request.sources) > 4:
+                raise ValueError("Shared supplemental search limit reached. At most four database calls per plan family.")
+            db.execute("INSERT INTO supplements VALUES(?,?,?,?,?,?,?)",
+                       (run_id, root, task_id, snapshot, fingerprint, len(request.sources), batch.id))
         count = db.execute('SELECT COUNT(*) FROM batches WHERE run_id=?', (run_id,)).fetchone()[0]
         if count >= 100:
             raise ValueError('This project has reached its 100 saved search batches limit')

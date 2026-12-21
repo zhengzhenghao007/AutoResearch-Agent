@@ -158,8 +158,16 @@ python -m evaluation.research_quality score examples/research-execution/results.
 
 在 Library 的 Research tasks 选择已保存计划。Suggest next step 只读检查当前来源快照、状态、预算与依赖，显示下一步、剩余额度和证据缺口。Follow offline suggestions 在每个检查点前重新询问策略，携带 expected_step_id 提交；服务端在申请执行租约前核对步骤，并把采用的建议写入任务事件。Pause after this step 停止后续请求。原有 Continue task 仍按原计划执行。
 
-证据模式会核查其他子问题，再列出没有有效引文的检索建议。研究模式在来源核验未找到有效引文时暂停引导，不自动进入综合分析。建议检索词来自未解决子问题，不会发往外部服务。来源变更时应重新规划；遇到运行中的步骤先刷新，已中断的过期租约可用原 Run next step 恢复。语义可信度仍需人工确认。
+证据模式会核查其他子问题，再列出没有有效引文的检索建议。研究模式在来源核验未找到有效引文时暂停引导，不自动进入综合分析。建议检索词来自未解决子问题，只有逐次授权后才会发往所选数据库。来源变更时应重新规划；遇到运行中的步骤先刷新，已中断的过期租约可用原 Run next step 恢复。语义可信度仍需人工确认。
 
 原计划和全部派生计划共享根计划的步数、时间与引文上限，已有历史计划也按此规则读取。重新规划不会采用新填的额度。要调整上限，请使用 Increase task limits。同一组计划同时只执行一个步骤，过期租约按预留时间扣除一次。JSON 的 usage 为本计划用量，other_usage 为其余计划用量。界面与 Markdown 展示两者合计。
 
 沿父子链，每个完成全部来源核验的计划计一轮。在相同来源快照下，连续两轮没有新增核验通过的引文 ID 时，离线引导暂停，要求人工检查。新增引文或快照变化会重置计数。仍可手动执行，外部自动补检尚未启用。
+
+## P7 按缺口补检（2026-12-21）
+
+在 Research execution 中查看 Suggest next step。出现建议检索词时，核对其内容，选择 arXiv、Crossref、OpenAlex 或 Semantic Scholar，勾选单次授权，再点击 Search selected databases。更改数据库会清除授权。只选公开可发送的检索词。离线引导不会触发联网。
+
+每个库最多返回 5 条，原计划与所有派生计划共享 4 次数据库调用。一次选择两个库消耗两次。已发起的失败请求计入限额，冷却期拒绝的请求不扣额度。相同计划族、来源快照、检索词、数据库集合和条数上限复用已保存批次。进程中断而结果未知时不自动重发，先检查历史。请求预留和查询历史存放在同一 metadata_searches.sqlite3 事务中。
+
+候选按 DOI 分组，保留原始记录。进入 Library → Search across literature databases → Load saved searches 核查题名、作者和来源。支持的 arXiv PDF 可经用户勾选下载、导入。元数据不会直接充当证据。来源变化后需重新规划并核验引文。
