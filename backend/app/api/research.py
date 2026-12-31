@@ -414,3 +414,16 @@ def experiment_reviews(run_id: str, attempt_id: str, flow: Annotated[EvidenceWor
 def saved_experiment_review(run_id: str, attempt_id: str, revision: str,
                             flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: ExperimentJobs(flow.store, run_id).saved_review(attempt_id, revision))
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/review-pairs/{first}/{second}')
+def compare_experiment_reviews(run_id: str, attempt_id: str, first: str, second: str,
+                               flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).compare_reviews(attempt_id, first, second))
+
+
+@router.post('/runs/{run_id}/retrieval-experiments/{attempt_id}/review-pairs/{first}/{second}')
+def merge_experiment_reviews(run_id: str, attempt_id: str, first: str, second: str,
+                             flow: Annotated[EvidenceWorkflow, Depends(get_workflow)], decision: dict | None = None):
+    return invoke(lambda: {'id': ExperimentJobs(flow.store, run_id).merge_reviews(
+        attempt_id, first, second, decision)})

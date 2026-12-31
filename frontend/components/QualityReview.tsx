@@ -20,6 +20,7 @@ const normalize=(s:string)=>s.replace(/\s+/g,' ').trim();
 export default function QualityReview({papers}:{papers:PaperEvidence[]}){
  const [packet,setPacket]=useState<Packet|null>(null);
  const [index,setIndex]=useState(0);
+ const [pair,setPair]=useState<string|null>(null);
  const [disputes,setDisputes]=useState<string[]|null>(null);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
@@ -47,10 +48,12 @@ export default function QualityReview({papers}:{papers:PaperEvidence[]}){
     const rows:{uid:string;status:string}[]=data.audit;
     if(!Array.isArray(rows)||rows.length!==items.length||rows.some((r,i)=>r.uid!==items[i].uid||
       !['disputed','agreed','pending','resolved'].includes(r.status)))throw Error();
+    if(data.review_pair!==undefined && (!hash(data.review_pair)||data.snapshot_hash!==packet?.snapshot_hash))throw Error();
+    setPair(data.review_pair??null);
     setDisputes(rows.filter(r=>r.status==='disputed').map(r=>r.uid));
    }else{
     if(!valid(data))throw Error();
-    setPacket(data);setDirty(false);setDisputes(null);
+    setPair(null);setPacket(data);setDirty(false);setDisputes(null);
    }
    setIndex(0);setError('');
   }catch{setError('Invalid or mismatched JSON. Use a P6 packet or matching audit under 20 MB.');}
@@ -62,7 +65,7 @@ export default function QualityReview({papers}:{papers:PaperEvidence[]}){
   setDirty(true);
  }
  function download(){
-  const url=URL.createObjectURL(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(pair?{...packet,review_pair:pair}:packet,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download=disputes?'decision.json':'review.json';a.click();
   setTimeout(()=>URL.revokeObjectURL?.(url),1000);setDirty(false);
  }

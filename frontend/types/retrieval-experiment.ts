@@ -8,7 +8,12 @@ export type RetrievalAttempt = {
                baseline:Selection; executor:Selection}>;
 };
 
+export type ReviewComparison = {
+ review_pair:string; snapshot_hash:string;
+ audit:Array<{uid:string;status:'agreed'|'disputed'|'pending'}>;
+};
 export type ExperimentReview = {
+ merge?:{first:string;second:string;agreed:number;resolved:number;pending:number};
  id:string; created:number; snapshot_hash:string; reviewed:number; total:number;
  rows:Array<{case_id:string;repeat:number;method:string;unique:number;reviewed:number;
    unclear:number;coverage:number|null;strict_support:number|null}>;

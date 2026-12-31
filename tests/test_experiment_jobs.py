@@ -67,6 +67,9 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     assert client.get(reviews).json() == {"items": []}
     assert client.post(reviews, json={}).status_code == 400
     assert client.get(reviews + "/missing").status_code == 400
+    pair = f"{url}/{identity}/review-pairs/first/second"
+    assert client.get(pair).status_code == 400
+    assert client.post(pair, json={}).status_code == 400
 
 
 def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
@@ -163,3 +166,40 @@ def test_review_history_binds_packet_and_preserves_versions(tmp_path):
     with pytest.raises(ValueError):
         jobs.import_review(identity, packet)
     assert len(jobs.reviews(identity)) == 2
+
+
+def test_dual_review_and_bound_adjudication(tmp_path):
+    jobs = ExperimentJobs(setup(tmp_path), "a"*32)
+    identity = jobs.start(Submission())
+    assert wait(jobs)["status"] == "completed"
+
+    def vote(name, outcome):
+        packet = jobs.review(identity)
+        packet["items"][0].update(reviewer=name, verdict=outcome, reason="checked")
+        return packet
+
+    a = jobs.import_review(identity, vote("Alice", "support"))
+    b = jobs.import_review(identity, vote("Bob", "partial"))
+    same = jobs.import_review(identity, vote(" ALICE ", "partial"))
+    with pytest.raises(ValueError):
+        jobs.compare_reviews(identity, a, same)
+    preview = jobs.compare_reviews(identity, a, b)
+    assert preview["audit"][0]["status"] == "disputed"
+    assert "votes" not in str(preview) and "Alice" not in str(preview)
+    assert len(jobs.reviews(identity)) == 3
+    with pytest.raises(ValueError):
+        jobs.merge_reviews(identity, a, b)
+    decision = dict(vote("Bob", "partial"), review_pair=preview["review_pair"])
+    with pytest.raises(ValueError):
+        jobs.merge_reviews(identity, a, b, decision)
+    decision["items"][0]["reviewer"] = "Carol"
+    with pytest.raises(ValueError):
+        jobs.merge_reviews(identity, b, a, decision)
+    merged = jobs.merge_reviews(identity, a, b, decision)
+    assert jobs.merge_reviews(identity, a, b, decision) == merged
+    assert jobs.saved_review(identity, merged)["items"][0]["reviewer"] == "Carol"
+    assert jobs.reviews(identity)[0]["merge"]["resolved"] == 1
+    with pytest.raises(ValueError):
+        jobs.compare_reviews(identity, a, merged)
+    agreed = jobs.import_review(identity, vote("Dan", "support"))
+    assert jobs.merge_reviews(identity, a, agreed) != a

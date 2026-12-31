@@ -148,7 +148,44 @@ class ExperimentJobs:
             raise ValueError("No quotations were selected for blind review.")
         return packet
 
+    def _reconcile(self, identity, first, second, decision=None):
+        from evaluation.quality_review import reconcile
+        from evaluation.research_quality import digest
+        originals = {r["id"] for r in self.reviews(identity) if not r.get("merge")}
+        if first == second or not {first, second} <= originals:
+            raise ValueError("Select two different original reviews of this experiment.")
+        report = self._report(identity)
+        a = self.saved_review(identity, first)
+        b = self.saved_review(identity, second)
+        pair = digest([identity, first, second, a["snapshot_hash"]])
+        if decision is not None:
+            decision = decision.copy()
+            if decision.pop("review_pair", None) != pair:
+                raise ValueError("Use the decision exported for this review pair in the same order.")
+        try:
+            merged, audit = reconcile(report, a, b, decision)
+        except (TypeError, RecursionError) as exc:
+            raise ValueError("Invalid adjudication packet.") from exc
+        return merged, dict(review_pair=pair, snapshot_hash=merged["snapshot_hash"],
+                            audit=[dict(uid=r["uid"], status=r["status"]) for r in audit])
+
+    def compare_reviews(self, identity, first, second):
+        return self._reconcile(identity, first, second)[1]
+
+    def merge_reviews(self, identity, first, second, decision=None):
+        packet, comparison = self._reconcile(identity, first, second, decision)
+        statuses = [r["status"] for r in comparison["audit"]]
+        if "disputed" in statuses:
+            raise ValueError("Resolve all disagreements before saving a merged review.")
+        metadata = dict(first=first, second=second, review_pair=comparison["review_pair"],
+                        agreed=statuses.count("agreed"), resolved=statuses.count("resolved"),
+                        pending=statuses.count("pending"))
+        return self._save_review(identity, packet, metadata)
+
     def import_review(self, identity, packet):
+        return self._save_review(identity, packet)
+
+    def _save_review(self, identity, packet, merge=None):
         from evaluation.research_quality import digest, score
         report = self._report(identity)
         try:
@@ -163,7 +200,9 @@ class ExperimentJobs:
             raise ValueError("At least one verdict is required.")
         summary = dict(snapshot_hash=packet["snapshot_hash"], reviewed=reviewed,
                        total=len(packet["items"]), rows=rows)
-        fingerprint = digest(packet)
+        if merge:
+            summary["merge"] = merge
+        fingerprint = digest([merge, packet]) if merge else digest(packet)
         with self.db() as db:
             prior = db.execute("""SELECT id FROM experiment_reviews
                 WHERE project=? AND attempt=? AND fingerprint=?""",
