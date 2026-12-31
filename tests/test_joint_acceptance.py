@@ -11,6 +11,9 @@ def test_four_modules_offline(tmp_path):
     result = accept(tmp_path)
     assert result["engineering"] == "passed"
     assert result["scientific"] == "demo_only"
+    assert result["measurement"]["ready"] is False
+    assert result["measurement"]["pending"] == {"evidence":1310, "papers":15, "quotations":50}
+    assert "demo_corpus" in result["measurement"]["blockers"]
     assert result["recall"]["summary"] is None
     assert result["related_work"]["macro_recall_at_10"] is None
     assert result["support"]["executor"]["mean"] is None
@@ -91,11 +94,30 @@ def test_external_input_and_cli_measurement_gate(tmp_path, monkeypatch):
         item.update(reviewer="synthetic test", reason="test only", verdict="partial")
     vote_file = tmp_path/"votes.json"
     vote_file.write_text(json.dumps(votes))
+    args.append("--require-joint-measurement")
+    monkeypatch.setattr(sys, "argv", args + ["--output", str(tmp_path/"partial"), "--labels", str(labels)])
+    assert main() == 2
+    partial = json.loads((tmp_path/"partial"/"acceptance.json").read_bytes())
+    assert partial["scientific"] == "measured"
+    assert set(partial["measurement"]["blockers"]) == {"paper_labels", "quotation_reviews"}
     monkeypatch.setattr(sys, "argv", args + ["--output", str(tmp_path/"scored"), "--labels", str(labels),
                                             "--paper-labels", str(paper_file), "--review", str(vote_file)])
     assert main() == 0
     saved = json.loads((tmp_path/"scored"/"acceptance.json").read_bytes())
+    assert saved["measurement"]["ready"] is True
     assert saved["related_work"]["macro_recall_at_10"] == 1
     assert saved["support"]["executor"]["mean"] == 0
     assert saved["recall"]["summary"]["baseline"]["mean"] == 1
     assert saved["recall"]["summary"]["executor"]["mean"] == 1
+
+
+def test_joint_gate_rejects_undefined_support_and_missing_positive_sets():
+    from evaluation.joint_acceptance import measurement_status
+    rows = [dict(case_id="q", repeat=1, method="baseline", unique=1, strict_support=None, coverage=1),
+            dict(case_id="q", repeat=1, method="executor", unique=0, strict_support=None, coverage=None)]
+    result = measurement_status(False, dict(pending=0, summary=None, rows=rows),
+                                dict(cases=[dict(pending=0)], macro_recall_at_10=None),
+                                dict(items=[dict(verdict="unclear")]))
+    assert not result["ready"]
+    assert set(result["blockers"]) == {"undefined_paired_support", "no_relevant_evidence", "no_relevant_papers"}
+    assert [item["reason"] for item in result["missing_support"]] == ["unclear", "empty"]

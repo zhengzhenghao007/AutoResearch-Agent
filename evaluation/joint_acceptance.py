@@ -55,6 +55,32 @@ def evaluate_recall(report, template, labels, judgments=None):
                 no_targets=[] if pending else [k for k, ids in gold.items() if not ids])
 
 
+def measurement_status(demo, recall, papers, reviews):
+    """Track missing annotations separately from quality or superiority claims."""
+    pending = dict(evidence=recall["pending"], papers=sum(c["pending"] for c in papers["cases"]),
+                   quotations=sum(item["verdict"] is None for item in reviews["items"]))
+    blockers = ["demo_corpus"] if demo else []
+    if pending["evidence"]:
+        blockers.append("evidence_labels")
+    elif recall["summary"] is None:
+        blockers.append("no_relevant_evidence")
+    if pending["papers"]:
+        blockers.append("paper_labels")
+    elif papers["macro_recall_at_10"] is None:
+        blockers.append("no_relevant_papers")
+    if pending["quotations"]:
+        blockers.append("quotation_reviews")
+    missing = []
+    for row in recall["rows"]:
+        if row["strict_support"] is None or row["coverage"] != 1:
+            reason = "empty" if not row["unique"] else "unreviewed" if row["coverage"] != 1 else "unclear"
+            missing.append(dict(case_id=row["case_id"], repeat=row["repeat"],
+                                method=row["method"], reason=reason))
+    if not pending["quotations"] and missing:
+        blockers.append("undefined_paired_support")
+    return dict(ready=not blockers, pending=pending, blockers=blockers, missing_support=missing)
+
+
 def _trace(report, run):
     snapshot = source_hash(run)
     checks, trials = {}, []
@@ -141,6 +167,8 @@ def accept(folder, *, corpus=None, questions=None, labels=None, repeats=1, paper
                   run_id=run.id, snapshot=template["snapshot"], original=first["attempt_id"],
                   replay=second["attempt_id"], evidence_limit=6, trials=trials, prior_work=checks,
                   recall=recall, labels_hash=runner.digest(labels) if labels is not None else None)
+    result["measurement"] = measurement_status(project is None, recall, paper_scores,
+                                               blind(report) if judgments is None else judgments)
     result["submitted_hashes"] = {}
     for name, data in (("labels", labels), ("paper-labels", paper_labels), ("review", judgments)):
         if data is not None:
@@ -161,7 +189,9 @@ def main():
     parser.add_argument("--paper-labels", type=Path, help="Paper relevance judgments for Recall@10")
     parser.add_argument("--review", type=Path, help="P6 blind review of selected quotations")
     parser.add_argument("--repeats", type=int, default=1)
-    parser.add_argument("--require-measurement", action="store_true")
+    parser.add_argument("--require-measurement", action="store_true", help="Require evidence Recall@6")
+    parser.add_argument("--require-joint-measurement", action="store_true",
+                        help="Also require paper Recall@10 and complete paired support scores")
     args = parser.parse_args()
     try:
         result = accept(args.output, corpus=args.corpus, repeats=args.repeats,
@@ -173,9 +203,12 @@ def main():
         parser.exit(1, f"Acceptance failed: {exc}\n")
     print(json.dumps(dict(engineering=result["engineering"], scientific=result["scientific"],
                           trials=len(result["trials"]), pending=result["recall"]["pending"],
-                          recall_at_6=result["recall"]["summary"],
+                          joint_ready=result["measurement"]["ready"], blockers=result["measurement"]["blockers"],
+                          pending_by_type=result["measurement"]["pending"], recall_at_6=result["recall"]["summary"],
                           paper_recall_at_10=result["related_work"]["macro_recall_at_10"],
                           paired_support_delta=result["support"]["paired_delta"]["mean"]), indent=2))
+    if args.require_joint_measurement and not result["measurement"]["ready"]:
+        return 2
     return 2 if args.require_measurement and result["scientific"] != "measured" else 0
 
 

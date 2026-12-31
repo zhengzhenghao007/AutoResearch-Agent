@@ -373,9 +373,11 @@ python -m evaluation.joint_acceptance --corpus holdout/run.json --questions hold
 | blind-review.json | 去重后的入选引文 | 在 Reading & Evidence 导入，填写审核人、判定、理由并导出 review.json。严格支持率排除未审及 unclear，配对差需要两种方法都完全覆盖 |
 
 ```powershell
-python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --review reviewed/review.json --output .verification/p10-reviewed --repeats 3 --require-measurement
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --review reviewed/review.json --output .verification/p10-reviewed --repeats 3 --require-joint-measurement
 ```
 
 acceptance.json 包含快照、两次运行编号、任务编号、决策、相似工作与逐题评分。运行子目录保存清单及原始结果。submitted-*.json 保留提交的标签。报告含论文引文、审核信息及本地运行记录，按项目权限保存。
 
 默认退出码 0 表示工程流程通过。--require-measurement 额外要求非公开语料、完整证据标签及至少一道有正例的题目，未满足时退出码为 2。命令行参数错误也会返回 2，应同时检查报告是否存在及其中的 scientific 字段。运行或输入校验失败返回 1。measured 仅说明已计算证据召回率。论文召回率、引文支持率和审核覆盖率需分别核查。未预设效果提升阈值，不能由退出码推断 Agent 优于基线。
+
+正式联合核对使用 --require-joint-measurement。它保留证据 Recall@6 的条件，另要求论文相关性标签完整且至少一道题有相关论文、入选引文审核完整、每题每轮两个方法均有可计算的严格支持率。没有选出引文或所有判定均为 unclear 时，严格支持率无定义，不能记为零。报告的 measurement.pending 列出三类待审数量，blockers 说明阻塞原因，missing_support 按题号、轮次和方法列出缺口。材料不完整时退出码为 2，仍保留报告。ready 只说明三类指标均可核对，不认证留出集独立性、审核人身份或算法优越性。
