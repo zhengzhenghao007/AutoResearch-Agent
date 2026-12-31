@@ -170,6 +170,54 @@ class ExperimentJobs:
             raise ValueError("Unable to start experiment worker.")
         return identity
 
+    def evidence_diff(self, identity):
+        from services.experiment_diagnostics import evidence_changes, output_changes
+        with self.db() as db:
+            def lookup(key, statuses):
+                row = db.execute("SELECT * FROM attempts WHERE project=? AND id=?",
+                                 (self.run_id, key)).fetchone()
+                if not row or row["status"] not in statuses:
+                    raise ValueError("Select a mismatched replay with a successful parent.")
+                return row["parent"], json.loads(row["result"]), row["repeats"]
+
+            parent, replay, repeats = lookup(identity, ("mismatch",))
+            _, original, _ = lookup(parent, ("completed", "reproduced"))
+
+        path = self.base / parent / "run.json"
+        if not original.get("cases") and not original.get("case"):
+            path = runner.CORPUS
+        try:
+            text = path.read_text(encoding="utf8")
+        except OSError as exc:
+            raise ValueError("Original snapshot unavailable.") from exc
+        corpus = hashlib.sha256(text.encode()).hexdigest()
+        if corpus != original["corpus"] or replay["corpus"] != corpus:
+            raise ValueError("Original evidence snapshot changed.")
+        run = ResearchRun.model_validate_json(text)
+
+        def verified(key, saved):
+            try:
+                raw = (self.base / key / "results.json").read_bytes()
+            except OSError as exc:
+                raise ValueError("Experiment output unavailable.") from exc
+            if hashlib.sha256(raw).hexdigest() != saved.get("raw_sha256"):
+                raise ValueError("Experiment output integrity check failed.")
+            report = json.loads(raw)
+            if report["provenance"]["corpus_sha256"] != corpus:
+                raise ValueError("Result does not match original snapshot.")
+            pairs = runner.validate_trials(report, ExperimentSpec(repeats=repeats), run)
+            if runner.digest(pairs) != saved["output_hash"]:
+                raise ValueError("Experiment selection integrity check failed.")
+            return pairs, report["cases"]
+
+        old, cases = verified(parent, original)
+        new, replay_cases = verified(identity, replay)
+        if cases != replay_cases:
+            raise ValueError("Experiment questions differ.")
+        return dict(original=parent, replay=identity, corpus=original["corpus"], cases=cases,
+                    original_sha256=original["raw_sha256"], replay_sha256=replay["raw_sha256"],
+                    diagnostics=output_changes(old, new), evidence=evidence_changes(run, old, new))
+
     def _report(self, identity):
         with self.db() as db:
             row = db.execute("SELECT status,result FROM attempts WHERE project=? AND id=?",

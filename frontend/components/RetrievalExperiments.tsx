@@ -150,7 +150,7 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
          <p>Scoring · {c.facets.map(f=>f.join(' or ')).join(', ')}</p>
        </section>)}
      </details>}
-     {['inputs_changed','mismatch'].includes(row.status) && <ReplayDifferences attempt={row}/>}
+     {['inputs_changed','mismatch'].includes(row.status) && <ReplayDifferences runId={runId} attempt={row}/>}
      {row.raw_sha256 && ['completed','reproduced'].includes(row.status) &&
        <><button type="button" disabled={busy} onClick={()=>submit(()=>download(row.id))}>Download blind review</button>
        <ExperimentReviews runId={runId} attempt={row.id} readOnly={readOnly}/></>}

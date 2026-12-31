@@ -63,3 +63,37 @@ def output_changes(old, new):
                 diff["delta"] = [a["lexical_delta"], b["lexical_delta"]]
         trials.append(diff)
     return dict(trials=trials)
+
+
+def evidence_changes(run, old, new):
+    """Match repeated selections by occurrence and report one-based ranks."""
+    registry = {e.id: (e, paper.document) for paper in run.papers for e in paper.evidence}
+
+    def ranks(ids):
+        counts = Counter()
+        positions = {}
+        for rank, identity in enumerate(ids, 1):
+            counts[identity] += 1
+            positions[identity, counts[identity]] = rank
+        return positions
+
+    changes = []
+    for a, b in zip(old, new, strict=True):
+        if (a["case_id"], a["repeat"]) != (b["case_id"], b["repeat"]):
+            raise ValueError("Trial sets differ.")
+        for method in ("baseline", "executor"):
+            before = ranks(a[method]["ids"])
+            after = ranks(b[method]["ids"])
+            for key in dict.fromkeys([*before, *after]):
+                start, end = before.get(key), after.get(key)
+                if start == end:
+                    continue
+                evidence, document = registry[key[0]]
+                page = next(p for p in document.pages if p.number == evidence.page and evidence.quote in p.text)
+                offset = page.text.index(evidence.quote)
+                context = page.text[max(0, offset-160):offset+len(evidence.quote)+160]
+                changes.append(dict(case_id=a["case_id"], repeat=a["repeat"], method=method,
+                                    change="added" if start is None else "removed" if end is None else "moved",
+                                    before=start, after=end, title=document.source.title,
+                                    source_sha256=document.source.sha256, context=context, **evidence.model_dump()))
+    return changes

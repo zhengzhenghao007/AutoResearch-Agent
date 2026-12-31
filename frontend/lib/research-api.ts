@@ -1,4 +1,4 @@
-import type {RetrievalAttempt,ProjectQuestion,ExperimentReview,ReviewComparison,AttemptComparison,SavedComparison,ArchivedReport,ReviewDecision} from '@/types/retrieval-experiment';
+import type {RetrievalAttempt,ProjectQuestion,ExperimentReview,ReviewComparison,AttemptComparison,SavedComparison,ArchivedReport,ReviewDecision,EvidenceDiff} from '@/types/retrieval-experiment';
 import type {AcquiredPaper,AcquisitionSelection} from '@/types/metadata-search';
 import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
@@ -88,6 +88,7 @@ export const researchApi = {
    for(const [key,value] of Object.entries(options)) if(value!=null) query.set(key,String(value));
    return request<{items:RetrievalAttempt[];next_cursor?:number|null;active?:boolean}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments${query.size?'?'+query:''}`,{cache:'no-store'});
  },
+ evidenceDiff:(id:string,attempt:string)=>request<EvidenceDiff>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/evidence-diff`,{cache:'no-store'}),
  reportIndex:(id:string,before?:number)=>request<{items:ArchivedReport[];next_cursor:number|null}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/reports${before?'?before='+before:''}`,{cache:'no-store'}),
  reviewDecisions:(id:string,attempt:string,revision:string)=>request<{items:ReviewDecision[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews/${encodeURIComponent(revision)}/decisions`,{cache:'no-store'}),
  comparisonHistory:(id:string,baseline:string,candidate:string)=>request<{items:SavedComparison[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(baseline)}/compare/${encodeURIComponent(candidate)}/history`,{cache:'no-store'}),

@@ -3,7 +3,7 @@ import {it,expect,vi} from 'vitest';
 import RetrievalExperiments from '@/components/RetrievalExperiments';
 import {researchApi} from '@/lib/research-api';
 
-vi.mock('@/lib/research-api',()=>({researchApi:{retrievalHistory:vi.fn(),startRetrieval:vi.fn(),reportIndex:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{retrievalHistory:vi.fn(),startRetrieval:vi.fn(),reportIndex:vi.fn(),evidenceDiff:vi.fn()}}));
 
 it('loads on demand and replays the selected attempt',async()=>{
  const method={metrics:{lexical_facet_coverage:0.5}};
@@ -92,4 +92,25 @@ it('shows changed inputs and only the affected replay trials',async()=>{
  expect(screen.getByText(/q2 · Repeat 2/)).toBeTruthy();
  expect(screen.getByText(/Evidence reordered/)).toBeTruthy();
  expect(screen.getByText(/50.0% → 100.0%/)).toBeTruthy();
+});
+
+it('loads verified quotations on demand even for older mismatches',async()=>{
+ vi.mocked(researchApi.retrievalHistory).mockResolvedValue({items:[
+   {id:'replay',parent:'old',started:1,repeats:1,status:'mismatch'}
+ ]});
+ vi.mocked(researchApi.evidenceDiff).mockResolvedValue({
+   original:'old',replay:'replay',corpus:'abc',cases:[{id:'q',question:'How?'}],
+   evidence:[{case_id:'q',repeat:1,method:'executor',id:'e',source_id:'s',page:4,title:'Test paper',
+     change:'moved',before:3,after:1,quote:'Source quotation',context:'Before. Source quotation. After.'}]
+ });
+ render(<RetrievalExperiments runId="project" readOnly={false}/>);
+ fireEvent.click(screen.getByText('Retrieval experiments'));
+ const load=await screen.findByText('Inspect evidence changes');
+ expect(researchApi.evidenceDiff).not.toHaveBeenCalled();
+ fireEvent.click(load);
+ expect(await screen.findByText('Source quotation')).toBeTruthy();
+ expect(screen.getByText(/Test paper · Page 4/)).toBeTruthy();
+ expect(screen.getByText(/Rank 3 → 1/)).toBeTruthy();
+ expect(screen.getByText('Download evidence diff (JSON)')).toBeTruthy();
+ expect(researchApi.evidenceDiff).toHaveBeenCalledWith('project','replay');
 });

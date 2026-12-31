@@ -47,3 +47,10 @@ export type ReplayDiagnostics={
  trials?:Array<{case_id:string;repeat:number;presence?:'added'|'removed';status?:[string,string];
    baseline?:SelectionChange;executor?:SelectionChange;delta?:[number,number]}>;
 };
+
+export type EvidenceDiff={
+ original:string;replay:string;corpus:string;cases:Array<{id:string;question:string}>;
+ evidence:Array<{case_id:string;repeat:number;method:'baseline'|'executor';id:string;
+   source_id:string;title:string;page:number;quote:string;context:string;
+   change:'added'|'removed'|'moved';before:number|null;after:number|null}>;
+};

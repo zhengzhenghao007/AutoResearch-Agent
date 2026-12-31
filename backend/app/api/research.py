@@ -468,3 +468,8 @@ def project_comparison_reports(run_id: str, flow: Annotated[EvidenceWorkflow, De
 def review_decisions(run_id: str, attempt_id: str, revision: str,
                      flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).review_decisions(attempt_id, revision)})
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/evidence-diff')
+def experiment_evidence_diff(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).evidence_diff(attempt_id))

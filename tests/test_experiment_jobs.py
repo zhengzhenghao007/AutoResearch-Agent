@@ -67,6 +67,7 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     assert client.get(reviews).json() == {"items": []}
     assert client.post(reviews, json={}).status_code == 400
     assert client.get(reviews + "/missing").status_code == 400
+    assert client.get(f"{url}/{identity}/evidence-diff").status_code == 400
     pair = f"{url}/{identity}/review-pairs/first/second"
     assert client.get(pair).status_code == 400
     assert client.post(pair, json={}).status_code == 400
@@ -288,3 +289,49 @@ def test_dual_review_and_bound_adjudication(tmp_path):
         jobs.compare_reviews(identity, a, merged)
     agreed = jobs.import_review(identity, vote("Dan", "support"))
     assert jobs.merge_reviews(identity, a, agreed) != a
+
+
+def test_mismatch_evidence_uses_frozen_pages(tmp_path, monkeypatch):
+    import json
+    from services import experiment_runner as runner
+    store = setup(tmp_path)
+    run = ResearchRun.model_validate_json(runner.CORPUS.read_bytes())
+    store.save(run)
+    jobs = ExperimentJobs(store, run.id)
+    original = jobs.start(Submission(question="What about missing values?", keywords=["missing"]))
+    assert wait(jobs)["status"] == "completed"
+    with pytest.raises(ValueError):
+        jobs.evidence_diff(original)
+
+    def changed_worker(folder, spec, cancelled):
+        data = json.loads((jobs.base / original / "results.json").read_bytes())
+        trial = data["trials"][0]
+        baseline = trial["baseline"]
+        selected = baseline["selected"]
+        replacement = next(e.model_dump() for p in run.papers for e in p.evidence if e.model_dump() not in selected)
+        baseline["selected"] = [replacement, *reversed(selected[1:])]
+        baseline["metrics"] = runner.measure_selection(run, baseline["selected"], data["cases"][0]["facets"])
+        (folder / "results.json").write_text(json.dumps(data), encoding="utf8")
+
+    monkeypatch.setattr(runner, "_worker", changed_worker)
+    replay = jobs.start(Submission(parent=original))
+    assert wait(jobs)["status"] == "mismatch"
+    run.papers[0].document.pages[0].text += " newer text"
+    store.save(run)
+    report = jobs.evidence_diff(replay)
+    assert report["original"] == original and report["replay"] == replay
+    changes = report["evidence"]
+    assert {e["change"] for e in changes} == {"added", "removed", "moved"}
+    assert all(e["method"] == "baseline" and e["quote"] in e["context"] and e["page"] > 0 for e in changes)
+    assert all("uri" not in e for e in changes)
+    with pytest.raises(ValueError):
+        ExperimentJobs(store, "b"*32).evidence_diff(replay)
+    replay_path = jobs.base / replay / "results.json"
+    raw = replay_path.read_bytes()
+    replay_path.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="integrity"):
+        jobs.evidence_diff(replay)
+    replay_path.write_bytes(raw)
+    (jobs.base / original / "run.json").write_bytes(b"{}")
+    with pytest.raises(ValueError, match="snapshot"):
+        jobs.evidence_diff(replay)

@@ -77,7 +77,10 @@ def normalize(report, spec, binding, corpus=CORPUS):
     if (provenance["corpus_sha256"] != binding["corpus"] or
             provenance["sources_sha256"] != binding["sources"] or digest(report["cases"]) != binding["cases"]):
         raise ValueError("Experiment inputs changed")
-    run = ResearchRun.model_validate_json(corpus.read_bytes())
+    return validate_trials(report, spec, ResearchRun.model_validate_json(corpus.read_bytes()))
+
+
+def validate_trials(report, spec, run):
     expected = {(c["id"], i):c for c in report["cases"] for i in range(1, spec.repeats+1)}
     pairs = []
     for trial in report["trials"]:
