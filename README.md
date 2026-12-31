@@ -93,6 +93,29 @@ A recorded run retrieved 60 metadata records, imported three papers and proposed
 
 The offline pipeline processed **three CC BY 4.0 papers**, covering **65 pages** and **262 source-linked quotations**, then generated a comparison and saved a draft. The accompanying audit identifies bibliography entries and misclassified passages that required editorial review. [Automatic draft](examples/conformal-prediction/outputs/draft.md) · [Citation registry](examples/conformal-prediction/outputs/citations.json) · [Error analysis](examples/conformal-prediction/audit.md)
 
+## Pipeline tracing and evaluation
+
+The research and evidence workflows can record a shared `trace_id` across processing stages, including document reading, extraction, review, synthesis, category revision and evaluation. Trace snapshots retain prompts, model responses, structured outputs, source locations and stage errors; common credential formats are redacted. JSON artifacts are bounded to 25 MiB. Use snapshots to locate the first failing stage, compare structured outputs, and track the six error labels: read failure, extraction miss, hallucination, merge conflict, evaluation misclassification and correction deletion.
+
+Run the offline synthetic regression corpus and save a complete trace artifact:
+
+```shell
+python -m evaluation.evaluate_evidence --trace-output .verification/baseline.json --run-label baseline --split-seed 17
+python -m evaluation.evaluate_evidence --trace-output .verification/experiment.json --run-label experiment --split-seed 17
+python -m evaluation.compare_traces --baseline .verification/baseline.json --experiment .verification/experiment.json --output .verification/comparison.json
+```
+
+The comparison reports precision, recall and hallucination rate only for records marked `human_reviewed`, along with per-record regressions and error-label counts. The shipped seven-record corpus is synthetic and pending human review, so its accuracy metrics are null; its deterministic regression checks are not accuracy measurements. See the [evidence fixture guide](tests/fixtures/evidence/README.md) for provenance requirements and metric definitions.
+
+For a downstream-only change, reuse the baseline snapshots before the stage under test. This example reruns evaluation without repeating upstream reading or extraction:
+
+```shell
+python -m evaluation.evaluate_evidence --trace-output .verification/experiment.json --run-label experiment --replay-from .verification/baseline.json --replay-stage evaluation
+python -m evaluation.compare_traces --baseline .verification/baseline.json --experiment .verification/experiment.json --output .verification/comparison.json
+```
+
+Replay checks that corpus, model settings, prompt and evaluation rules match, and that upstream snapshots are unchanged. For an upstream change, rerun the full evaluator with the same corpus and split seed. The comparison tool reports regressions; it does not establish that a model change is statistically significant.
+
 ## System architecture
 
 | Layer | Role |

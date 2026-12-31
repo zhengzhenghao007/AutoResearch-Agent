@@ -3,6 +3,7 @@ from typing import Any
 from agents.llm_reader import LLMReaderAgent
 from agents.reflection import ReflectionAgent
 from agents.reviewer import ReviewerAgent
+from services.pipeline_trace import TraceCollector
 
 
 class ReaderPipeline:
@@ -43,6 +44,7 @@ class ReaderPipeline:
         title: str,
         abstract: str,
         extracted_text: str,
+        trace: TraceCollector | None = None,
     ) -> dict[str, Any]:
         """
         Run the complete reader improvement pipeline.
@@ -71,6 +73,8 @@ class ReaderPipeline:
                 "must contain paper content."
             )
 
+        trace = trace or TraceCollector()
+
         attempts: list[dict[str, Any]] = []
         reflections: list[dict[str, Any]] = []
 
@@ -92,11 +96,38 @@ class ReaderPipeline:
                 f"{attempt_number}/{maximum_attempts}"
             )
 
-            analysis = self.reader.analyze(
-                title=title,
-                abstract=abstract,
-                extracted_text=extracted_text,
-                reflection_instructions=reflection_instructions,
+            reader_inputs = {
+                "title": title,
+                "abstract": abstract,
+                "extracted_text": extracted_text,
+                "reflection_instructions": reflection_instructions,
+            }
+            system_prompt = user_prompt = None
+            try:
+                system_prompt, user_prompt = self._reader_prompts(
+                    title, abstract, extracted_text, reflection_instructions
+                )
+                analysis = self.reader.analyze(
+                    title=title,
+                    abstract=abstract,
+                    extracted_text=extracted_text,
+                    reflection_instructions=reflection_instructions,
+                )
+            except Exception as error:
+                trace.record("reader_analysis", attempt=attempt_number,
+                             status="failed", inputs=reader_inputs,
+                             system_prompt=system_prompt, user_prompt=user_prompt,
+                             error=error)
+                raise
+
+            analysis_metadata = analysis.get("metadata", {}) or {}
+            trace.record(
+                "reader_analysis", attempt=attempt_number, inputs=reader_inputs,
+                system_prompt=system_prompt, user_prompt=user_prompt,
+                raw_response=analysis_metadata.get("raw_response"),
+                output=analysis_metadata.get("structured_analysis", analysis),
+                metadata={key: value for key, value in analysis_metadata.items()
+                          if key not in {"raw_response", "structured_analysis"}},
             )
 
             print(
@@ -104,9 +135,14 @@ class ReaderPipeline:
                 f"{attempt_number}..."
             )
 
-            review = self.reviewer.review(
-                analysis
-            )
+            try:
+                review = self.reviewer.review(analysis)
+            except Exception as error:
+                trace.record("review", attempt=attempt_number, status="failed",
+                             inputs={"analysis": analysis}, error=error)
+                raise
+            trace.record("review", attempt=attempt_number,
+                         inputs={"analysis": analysis}, output=review)
 
             attempt_record = {
                 "attempt_number": attempt_number,
@@ -177,9 +213,33 @@ class ReaderPipeline:
                 "[ReaderPipeline] Generating reflection feedback..."
             )
 
-            reflection = self.reflection_agent.reflect(
-                paper_analysis=analysis,
-                review_result=review,
+            reflection_system_prompt = reflection_user_prompt = None
+            try:
+                reflection_system_prompt, reflection_user_prompt = self._reflection_prompts(
+                    analysis, review
+                )
+                reflection = self.reflection_agent.reflect(
+                    paper_analysis=analysis,
+                    review_result=review,
+                )
+            except Exception as error:
+                trace.record("reflection", attempt=attempt_number, status="failed",
+                             inputs={"analysis": analysis, "review": review},
+                             system_prompt=reflection_system_prompt,
+                             user_prompt=reflection_user_prompt, error=error)
+                raise
+
+            reflection_metadata = reflection.get("metadata", {}) or {}
+            trace.record(
+                "reflection", attempt=attempt_number,
+                inputs={"analysis": analysis, "review": review},
+                system_prompt=reflection_system_prompt,
+                user_prompt=reflection_user_prompt,
+                raw_response=reflection_metadata.get("raw_response"),
+                output={key: value for key, value in reflection.items()
+                        if key != "metadata"},
+                metadata={key: value for key, value in reflection_metadata.items()
+                          if key != "raw_response"},
             )
 
             reflections.append(reflection)
@@ -268,6 +328,8 @@ class ReaderPipeline:
             "final_review": final_review,
             "reflections": reflections,
             "attempts": attempts,
+            "trace_id": trace.trace_id,
+            "trace": [stage.model_dump(mode="json") for stage in trace.stages],
             "statistics": {
                 "total_input_tokens": total_input_tokens,
                 "total_output_tokens": total_output_tokens,
@@ -277,3 +339,22 @@ class ReaderPipeline:
                 ),
             },
         }
+
+    def _reader_prompts(self, title, abstract, extracted_text, reflection_instructions):
+        system_builder = getattr(self.reader, "_build_system_prompt", None)
+        user_builder = getattr(self.reader, "_build_user_prompt", None)
+        prepare_text = getattr(self.reader, "_prepare_paper_text", None)
+        if not (system_builder and user_builder and prepare_text):
+            return None, None
+        paper_text = prepare_text(abstract=abstract, extracted_text=extracted_text)
+        return system_builder(), user_builder(
+            title=title, paper_text=paper_text,
+            reflection_instructions=reflection_instructions,
+        )
+
+    def _reflection_prompts(self, analysis, review):
+        system_builder = getattr(self.reflection_agent, "_build_system_prompt", None)
+        user_builder = getattr(self.reflection_agent, "_build_user_prompt", None)
+        if not (system_builder and user_builder):
+            return None, None
+        return system_builder(), user_builder(paper_analysis=analysis, review_result=review)
