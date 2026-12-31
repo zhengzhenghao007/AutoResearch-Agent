@@ -68,6 +68,11 @@ class ExperimentJobs:
                 id TEXT PRIMARY KEY, project TEXT, parent TEXT, repeats INTEGER,
                 started REAL, status TEXT, result TEXT)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS experiment_reviews(
+                id TEXT PRIMARY KEY, project TEXT NOT NULL, attempt TEXT NOT NULL,
+                created REAL NOT NULL, fingerprint TEXT NOT NULL, packet TEXT NOT NULL,
+                summary TEXT NOT NULL, UNIQUE(project, attempt, fingerprint))""")
+
     @contextmanager
     def db(self):
         with closing(sqlite3.connect(self.base / "jobs.sqlite3", timeout=10)) as db, db:
@@ -125,8 +130,7 @@ class ExperimentJobs:
             raise ValueError("Unable to start experiment worker.")
         return identity
 
-    def review(self, identity):
-        from evaluation.research_quality import blind
+    def _report(self, identity):
         with self.db() as db:
             row = db.execute("SELECT status,result FROM attempts WHERE project=? AND id=?",
                              (self.run_id, identity)).fetchone()
@@ -135,10 +139,56 @@ class ExperimentJobs:
         raw = (self.base / identity / "results.json").read_bytes()
         if hashlib.sha256(raw).hexdigest() != json.loads(row["result"]).get("raw_sha256"):
             raise ValueError("Review unavailable. Run the comparison again.")
-        packet = blind(json.loads(raw))
+        return json.loads(raw)
+
+    def review(self, identity):
+        from evaluation.research_quality import blind
+        packet = blind(self._report(identity))
         if not packet["items"]:
             raise ValueError("No quotations were selected for blind review.")
         return packet
+
+    def import_review(self, identity, packet):
+        from evaluation.research_quality import digest, score
+        report = self._report(identity)
+        try:
+            encoded = json.dumps(packet, ensure_ascii=False, allow_nan=False)
+            if len(encoded.encode()) > 20 * 1024 * 1024:
+                raise ValueError()
+            rows = score(report, packet)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError("Invalid review. Check the snapshot, quotations, reviewer and reasons.") from exc
+        reviewed = sum(item["verdict"] is not None for item in packet["items"])
+        if not reviewed:
+            raise ValueError("At least one verdict is required.")
+        summary = dict(snapshot_hash=packet["snapshot_hash"], reviewed=reviewed,
+                       total=len(packet["items"]), rows=rows)
+        fingerprint = digest(packet)
+        with self.db() as db:
+            prior = db.execute("""SELECT id FROM experiment_reviews
+                WHERE project=? AND attempt=? AND fingerprint=?""",
+                (self.run_id, identity, fingerprint)).fetchone()
+            if prior:
+                return prior["id"]
+            revision = uuid4().hex
+            db.execute("INSERT INTO experiment_reviews VALUES(?,?,?,?,?,?,?)",
+                       (revision, self.run_id, identity, time.time(), fingerprint, encoded,
+                        json.dumps(summary, allow_nan=False)))
+        return revision
+
+    def reviews(self, identity):
+        with self.db() as db:
+            rows = db.execute("""SELECT id,created,summary FROM experiment_reviews
+                WHERE project=? AND attempt=? ORDER BY rowid DESC""", (self.run_id, identity))
+            return [dict(id=row["id"], created=row["created"], **json.loads(row["summary"])) for row in rows]
+
+    def saved_review(self, identity, revision):
+        with self.db() as db:
+            row = db.execute("""SELECT packet FROM experiment_reviews
+                WHERE project=? AND attempt=? AND id=?""", (self.run_id, identity, revision)).fetchone()
+        if not row:
+            raise ValueError("Review version not found.")
+        return json.loads(row["packet"])
 
     def cancel(self, identity):
         with self.db() as db:

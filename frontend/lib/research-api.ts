@@ -1,4 +1,4 @@
-import type {RetrievalAttempt,ProjectQuestion} from '@/types/retrieval-experiment';
+import type {RetrievalAttempt,ProjectQuestion,ExperimentReview} from '@/types/retrieval-experiment';
 import type {AcquiredPaper,AcquisitionSelection} from '@/types/metadata-search';
 import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
@@ -84,6 +84,9 @@ export const researchApi = {
  searchPriorWork:(id:string,snapshot:string,query:string,sources:SearchProvider[])=>request<PriorWorkResult>(`/runs/${encodeURIComponent(id)}/novelty-search`,json({snapshot,query,sources,approved:true})),
  priorWorkHistory:(id:string)=>request<{items:PriorWorkResult[]}>(`/runs/${encodeURIComponent(id)}/novelty-search`,{cache:"no-store"}),
  retrievalHistory:(id:string)=>request<{items:RetrievalAttempt[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,{cache:'no-store'}),
+ experimentReviews:(id:string,attempt:string)=>request<{items:ExperimentReview[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews`,{cache:'no-store'}),
+ importExperimentReview:(id:string,attempt:string,packet:unknown)=>request<{id:string}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews`,json(packet)),
+ savedExperimentReview:(id:string,attempt:string,revision:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews/${encodeURIComponent(revision)}`,{cache:'no-store'},true),
  retrievalReview:(id:string,attempt:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/blind-review`,{cache:'no-store'},true),
  startRetrieval:(id:string,body:{parent:string}|{repeats:number;questions?:ProjectQuestion[]})=>request<{id:string}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,json(body)),
  cancelRetrieval:(id:string,attempt:string)=>request<{requested:boolean}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/cancel`,json({})),

@@ -7,3 +7,9 @@ export type RetrievalAttempt = {
  pairs?:Array<{case_id:string; repeat:number; executor_status:string; lexical_delta:number;
                baseline:Selection; executor:Selection}>;
 };
+
+export type ExperimentReview = {
+ id:string; created:number; snapshot_hash:string; reviewed:number; total:number;
+ rows:Array<{case_id:string;repeat:number;method:string;unique:number;reviewed:number;
+   unclear:number;coverage:number|null;strict_support:number|null}>;
+};

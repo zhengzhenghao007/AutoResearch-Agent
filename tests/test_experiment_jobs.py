@@ -63,6 +63,10 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     identity = client.post(url, json={"repeats":2}).json()["id"]
     assert client.post(f"{url}/{identity}/cancel").is_success
     assert client.get(url).json()["items"][0]["status"] == "cancelling"
+    reviews = f"{url}/{identity}/reviews"
+    assert client.get(reviews).json() == {"items": []}
+    assert client.post(reviews, json={}).status_code == 400
+    assert client.get(reviews + "/missing").status_code == 400
 
 
 def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
@@ -127,3 +131,35 @@ def test_batch_separates_queries_from_scoring(tmp_path):
     replay = wait(jobs)
     assert replay["status"] == "reproduced" and replay["cases"] == result["cases"]
     assert jobs.review(replay["id"]) == packet
+
+
+def test_review_history_binds_packet_and_preserves_versions(tmp_path):
+    from copy import deepcopy
+    store = setup(tmp_path)
+    jobs = ExperimentJobs(store, "a"*32)
+    identity = jobs.start(Submission())
+    assert wait(jobs)["status"] == "completed"
+    packet = jobs.review(identity)
+    with pytest.raises(ValueError):
+        jobs.import_review(identity, packet)
+    packet["items"][0].update(verdict="unclear", reviewer="R1", reason="Missing context")
+    first = jobs.import_review(identity, packet)
+    assert jobs.import_review(identity, packet) == first
+    before = deepcopy(packet)
+    packet["items"][0].update(verdict="support", reason="Verified")
+    second = jobs.import_review(identity, packet)
+    history = ExperimentJobs(store, "a"*32).reviews(identity)
+    assert [r["id"] for r in history] == [second, first]
+    assert any(r["strict_support"] == 1 for r in history[0]["rows"])
+    assert all(r["strict_support"] is None for r in history[1]["rows"])
+    assert jobs.saved_review(identity, first) == before
+    other = ExperimentJobs(store, "b"*32)
+    with pytest.raises(ValueError):
+        other.saved_review(identity, first)
+    for key in ["snapshot_hash", "corpus_sha256"]:
+        with pytest.raises(ValueError):
+            jobs.import_review(identity, dict(packet, **{key:"f"*64}))
+    packet["items"][0]["quote"] += " altered"
+    with pytest.raises(ValueError):
+        jobs.import_review(identity, packet)
+    assert len(jobs.reviews(identity)) == 2

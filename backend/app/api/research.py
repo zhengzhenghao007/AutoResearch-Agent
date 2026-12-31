@@ -397,3 +397,20 @@ def cancel_retrieval(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkf
 @router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/blind-review')
 def retrieval_review(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: ExperimentJobs(flow.store, run_id).review(attempt_id))
+
+
+@router.post('/runs/{run_id}/retrieval-experiments/{attempt_id}/reviews')
+def import_experiment_review(run_id: str, attempt_id: str, packet: dict,
+                             flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'id': ExperimentJobs(flow.store, run_id).import_review(attempt_id, packet)})
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/reviews')
+def experiment_reviews(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).reviews(attempt_id)})
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/reviews/{revision}')
+def saved_experiment_review(run_id: str, attempt_id: str, revision: str,
+                            flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).saved_review(attempt_id, revision))

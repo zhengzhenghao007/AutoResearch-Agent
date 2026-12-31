@@ -1,5 +1,6 @@
 'use client';
 
+import ExperimentReviews from './ExperimentReviews';
 import {useEffect,useState} from 'react';
 import {researchApi} from '@/lib/research-api';
 import type {RetrievalAttempt} from '@/types/retrieval-experiment';
@@ -106,7 +107,8 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
      </details>}
      {row.status==='inputs_changed' && <p>Evidence, configuration, code or environment changed. Start a new comparison to establish a new baseline.</p>}
      {row.raw_sha256 && ['completed','reproduced'].includes(row.status) &&
-       <button type="button" disabled={busy} onClick={()=>submit(()=>download(row.id))}>Download blind review</button>}
+       <><button type="button" disabled={busy} onClick={()=>submit(()=>download(row.id))}>Download blind review</button>
+       <ExperimentReviews runId={runId} attempt={row.id} readOnly={readOnly}/></>}
      <p>{new Date(row.started*1000).toLocaleString()} · Repeats {row.repeats}{row.parent && ' · Replay of '+row.parent.slice(0,8)}</p>
      {row.status==='running' && <button type="button" disabled={readOnly || busy} onClick={()=>submit(()=>researchApi.cancelRetrieval(runId,row.id))}>Cancel</button>}
      {['completed','reproduced'].includes(row.status) && <button type="button" disabled={disabled} onClick={()=>submit(()=>researchApi.startRetrieval(runId,{parent:row.id}))}>Replay</button>}
