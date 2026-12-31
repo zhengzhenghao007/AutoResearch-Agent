@@ -3,7 +3,7 @@ from schemas.multi_source_search import SearchRequest as MetadataSearchRequest
 from services.search_history import search_and_save, search_history
 from schemas.research_investigation import InvestigationRequest
 from services.research_investigation import build_investigation
-from services.experiment_jobs import ExperimentJobs, Submission as ExperimentSubmission
+from services.experiment_jobs import ComparisonRequest, ExperimentJobs, Submission as ExperimentSubmission
 from services.novelty_search import ExternalQuery, search_external, saved_external
 from services.novelty_review import Annotation as NoveltyAnnotation, Proposal, gap_report, save_annotation, history as novelty_history
 """Local evidence workspace API. Existing /api/papers contracts stay intact."""
@@ -427,3 +427,16 @@ def merge_experiment_reviews(run_id: str, attempt_id: str, first: str, second: s
                              flow: Annotated[EvidenceWorkflow, Depends(get_workflow)], decision: dict | None = None):
     return invoke(lambda: {'id': ExperimentJobs(flow.store, run_id).merge_reviews(
         attempt_id, first, second, decision)})
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{baseline}/compare/{candidate}')
+def comparison_pool(run_id: str, baseline: str, candidate: str,
+                    flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).comparison_pool(baseline, candidate))
+
+
+@router.post('/runs/{run_id}/retrieval-experiments/{baseline}/compare/{candidate}')
+def compare_attempts(run_id: str, baseline: str, candidate: str, request: ComparisonRequest,
+                     flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).compare_attempts(
+        baseline, candidate, request.packet, request.allowed_drop))

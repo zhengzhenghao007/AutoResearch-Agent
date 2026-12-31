@@ -57,7 +57,10 @@ def compare(old, new, packet, tolerance):
     result = dict(old_hash=digest(old), new_hash=digest(new), packet_hash=digest(packet),
                   metric="executor.strict_support", allowed_drop=tolerance)
     groups = [rows[:split], rows[split:]]
-    missing = [dict(version=version, case_id=r["case_id"], repeat=r["repeat"])
+    missing = [dict(version=version, case_id=r["case_id"], repeat=r["repeat"],
+                    reviewed=r["reviewed"], unique=r["unique"],
+                    reason="empty" if not r["unique"] else
+                           "unreviewed" if r["coverage"] != 1 else "unclear")
                for version, group in zip(("old", "new"), groups) for r in group
                if r["method"] == "executor" and
                (r["coverage"] != 1 or r["strict_support"] is None)]

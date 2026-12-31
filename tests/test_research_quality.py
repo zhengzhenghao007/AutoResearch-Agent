@@ -170,3 +170,22 @@ def test_joint_cli_pending(tmp_path, monkeypatch, capsys):
     assert all(r["status"] == "pending" for r in json.loads(capsys.readouterr().out)["audit"])
     monkeypatch.setattr("sys.argv", ["quality", "compare", old, new, merged])
     assert main() == 2
+
+
+def test_comparison_reports_empty_and_unclear_separately():
+    from evaluation.quality_review import compare, joint
+    old, new = report(), report()
+    old["trials"][0]["executor"]["selected"] = []
+    packet = reviewed(joint(old, new), "test")
+    for item in packet["items"]:
+        item["verdict"] = "unclear"
+    result = compare(old, new, packet, 1)
+    assert result["status"] == "insufficient" and result["delta"] is None
+    assert [row["reason"] for row in result["missing"]] == ["empty", "unclear"]
+    new["trials"][0]["repeat"] = 2
+    with pytest.raises(ValueError):
+        joint(old, new)
+    new["trials"][0]["repeat"] = 1
+    new["cases"][0]["question"] = "changed"
+    with pytest.raises(ValueError):
+        joint(old, new)

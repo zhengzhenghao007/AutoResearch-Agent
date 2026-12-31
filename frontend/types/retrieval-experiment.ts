@@ -18,3 +18,10 @@ export type ExperimentReview = {
  rows:Array<{case_id:string;repeat:number;method:string;unique:number;reviewed:number;
    unclear:number;coverage:number|null;strict_support:number|null}>;
 };
+
+export type AttemptComparison =
+ | {status:'insufficient';delta:null;missing:Array<{
+     version:'old'|'new';case_id:string;repeat:number;reviewed:number;unique:number;
+     reason:'empty'|'unreviewed'|'unclear'
+   }>}
+ | {status:'pass'|'regression';delta:number;before:number;after:number};

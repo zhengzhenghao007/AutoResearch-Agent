@@ -56,6 +56,11 @@ class Submission(Contract):
         return self
 
 
+class ComparisonRequest(Contract):
+    packet: dict
+    allowed_drop: float = Field(default=0, ge=0, le=1, strict=True, allow_inf_nan=False)
+
+
 class ExperimentJobs:
     def __init__(self, store, run_id):
         store.load(run_id)
@@ -147,6 +152,30 @@ class ExperimentJobs:
         if not packet["items"]:
             raise ValueError("No quotations were selected for blind review.")
         return packet
+
+    def _comparison_reports(self, baseline, candidate):
+        if baseline == candidate:
+            raise ValueError("Select two different experiments.")
+        return self._report(baseline), self._report(candidate)
+
+    def comparison_pool(self, baseline, candidate):
+        from evaluation.quality_review import joint
+        from evaluation.research_quality import blind
+        packet = blind(joint(*self._comparison_reports(baseline, candidate)))
+        if not packet["items"]:
+            raise ValueError("Neither experiment selected quotations for review.")
+        return packet
+
+    def compare_attempts(self, baseline, candidate, packet, allowed_drop):
+        from evaluation.quality_review import compare
+        old, new = self._comparison_reports(baseline, candidate)
+        try:
+            if len(json.dumps(packet, ensure_ascii=False, allow_nan=False).encode()) > 20 * 1024 * 1024:
+                raise ValueError("Review exceeds 20 MiB.")
+            result = compare(old, new, packet, allowed_drop)
+        except (TypeError, RecursionError) as exc:
+            raise ValueError("Invalid joint review packet.") from exc
+        return dict(result, baseline=baseline, candidate=candidate)
 
     def _reconcile(self, identity, first, second, decision=None):
         from evaluation.quality_review import reconcile

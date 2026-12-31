@@ -70,6 +70,9 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     pair = f"{url}/{identity}/review-pairs/first/second"
     assert client.get(pair).status_code == 400
     assert client.post(pair, json={}).status_code == 400
+    comparison = f"{url}/{identity}/compare/other"
+    assert client.get(comparison).status_code == 400
+    assert client.post(comparison, json={"packet": {}, "allowed_drop": 2}).status_code == 422
 
 
 def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
@@ -134,6 +137,22 @@ def test_batch_separates_queries_from_scoring(tmp_path):
     replay = wait(jobs)
     assert replay["status"] == "reproduced" and replay["cases"] == result["cases"]
     assert jobs.review(replay["id"]) == packet
+    candidate = replay["id"]
+    assert jobs.comparison_pool(identity, candidate) == packet
+    with pytest.raises(ValueError):
+        jobs.comparison_pool(identity, identity)
+    incomplete = jobs.compare_attempts(identity, candidate, packet, 0)
+    assert incomplete["status"] == "insufficient" and incomplete["delta"] is None
+    assert {row["version"] for row in incomplete["missing"]} == {"old", "new"}
+    assert all(row["reason"] == "unreviewed" for row in incomplete["missing"])
+    for item in packet["items"]:
+        item.update(verdict="support", reviewer="test", reason="fixture")
+    result = jobs.compare_attempts(identity, candidate, packet, 0)
+    assert result["status"] == "pass" and result["delta"] == 0
+    assert result["before"] == result["after"] == 1
+    packet["items"][0]["quote"] += " altered"
+    with pytest.raises(ValueError):
+        jobs.compare_attempts(identity, candidate, packet, 0)
 
 
 def test_review_history_binds_packet_and_preserves_versions(tmp_path):
