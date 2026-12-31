@@ -1,20 +1,30 @@
 'use client';
 import {useState} from 'react';
-import type {Dimension,Proposal,NoveltyReport} from '@/types/novelty';
+import type {Dimension,Proposal,NoveltyReport,ComparisonNote,SavedNote} from '@/types/novelty';
 import {researchApi} from '@/lib/research-api';
 
 const labels:Record<Dimension,string>={problem:'Research problem',method:'Proposed method',dataset:'Dataset',metric:'Evaluation metric',conditions:'Application conditions'};
 const dimensions=Object.keys(labels) as Dimension[];
 
-export default function NoveltyReview({runId,onEvidence}:{runId:string;onEvidence:(id:string,source:string)=>void}){
+export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnly?:boolean;runId:string;onEvidence:(id:string,source:string)=>void}){
  const [proposal,setProposal]=useState<Proposal>({});
  const [report,setReport]=useState<NoveltyReport|null>(null);
+ const [aliases,setAliases]=useState('');
+ const [notes,setNotes]=useState<SavedNote[]>([]);
+ const [loaded,setLoaded]=useState(false);
+ const query={...proposal,aliases:aliases.split(/\r?\n/).map(a=>a.trim()).filter(Boolean)};
+ async function history(){
+  setBusy(true);setError('');setNotes([]);setLoaded(false);
+  try{setNotes((await researchApi.noveltyNotes(runId)).items);setLoaded(true);}
+  catch(e){setError(e instanceof Error?e.message:'Unable to load history.');}
+  finally{setBusy(false);}
+ }
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  async function search(){
   setReport(null);setError('');setBusy(true);
   try{
-   const result=await researchApi.noveltyReview(runId,proposal);
+   const result=await researchApi.noveltyReview(runId,query);
    if(result.run_id!==runId)throw Error('Report belongs to another project.');
    setReport(result);
   }catch(e){setError(e instanceof Error?e.message:'Local search failed.');}
@@ -27,8 +37,17 @@ export default function NoveltyReview({runId,onEvidence}:{runId:string;onEvidenc
    {dimensions.map(k=><label key={k}>{labels[k]}<input maxLength={500} value={proposal[k]??''} onChange={e=>{
     setProposal({...proposal,[k]:e.target.value});setReport(null);setError('');
    }}/></label>)}</div>
-   <button type="button" disabled={!Object.values(proposal).some(v=>v.trim())} onClick={()=>void search()}>{busy?'Checking quotations…':'Search saved papers'}</button>
+   <label>Method aliases (one per line)<textarea value={aliases} onChange={e=>{setAliases(e.target.value);setReport(null);setError('');}}/></label>
+   <button type="button" disabled={!dimensions.some(k=>proposal[k]?.trim())} onClick={()=>void search()}>{busy?'Checking quotations…':'Search saved papers'}</button>
   </fieldset>
+  <button type="button" disabled={busy} onClick={()=>void history()}>Load comparison history</button>
+  {loaded&&<details open><summary>Recent comparisons ({notes.length})</summary>
+   {notes.map((n,i)=><article key={i}><h4>{n.title} · {n.verdict}</h4>
+    <p>{n.saved_at} · {labels[n.field]} · {n.proposal[n.field]}</p>
+    <blockquote>{n.passage.quote}</blockquote><p>{n.note}</p>
+    {n.stale?<strong>Sources changed · historical only</strong>:<button type="button" onClick={()=>onEvidence(n.evidence_id,n.source_id)}>Open saved page {n.passage.page}</button>}
+   </article>)}
+  </details>}
   {error&&<p role="alert">{error}</p>}
   {report&&<>
    <p role="status">{report.status==='insufficient'?'No usable evidence to search.':report.status==='no_match'?'No matching terms in the available quotations.':`Showing ${report.papers.length} of ${report.total} matching papers.`} Novelty remains unverified.</p>
@@ -40,11 +59,37 @@ export default function NoveltyReview({runId,onEvidence}:{runId:string;onEvidenc
      const hit=p.fields[k];
      return <div key={k}><strong>{labels[k]}</strong>
       {hit?<blockquote className="research-evidence"><p>{hit.quote}</p>
-       <footer>Shared terms · {hit.terms.join(', ')} <button type="button" onClick={()=>onEvidence(hit.id,p.source_id)}>Inspect page {hit.page}</button></footer>
+       <footer>Matched {hit.matched_query} · Shared terms · {hit.terms.join(', ')} <button type="button" onClick={()=>onEvidence(hit.id,p.source_id)}>Inspect page {hit.page}</button></footer>
+       {!readOnly&&<Annotation runId={runId} data={{snapshot:report.snapshot,proposal:query,field:k,evidence_id:hit.id,source_id:p.source_id}}/>}
       </blockquote>:<p>No matching quotation</p>}
      </div>;
     })}
    </article>)}
   </>}
+ </details>;
+}
+
+function Annotation({runId,data}:{runId:string;data:Omit<ComparisonNote,'verdict'|'note'>}){
+ const [verdict,setVerdict]=useState<ComparisonNote['verdict']>('uncertain');
+ const [note,setNote]=useState('');
+ const [message,setMessage]=useState('');
+ const [saving,setSaving]=useState(false);
+ async function save(){
+  setSaving(true);setMessage('');
+  try{
+   await researchApi.saveNoveltyNote(runId,{...data,verdict,note:note.trim()});
+   setNote('');setMessage('Saved. Load comparison history to review.');
+  }catch(e){setMessage(e instanceof Error?e.message:'Unable to save.');}
+  finally{setSaving(false);}
+ }
+ return <details><summary>Annotate passage</summary>
+  <fieldset disabled={saving}>
+   <label>Assessment<select value={verdict} onChange={e=>setVerdict(e.target.value as ComparisonNote['verdict'])}>
+    {['uncertain','overlap','difference','counterexample'].map(v=><option key={v}>{v}</option>)}
+   </select></label>
+   <label>Reason<textarea value={note} maxLength={2000} onChange={e=>{setNote(e.target.value);setMessage('');}}/></label>
+   <button type="button" disabled={!note.trim()} onClick={()=>void save()}>Save comparison</button>
+  </fieldset>
+  {message&&<p role="status">{message}</p>}
  </details>;
 }

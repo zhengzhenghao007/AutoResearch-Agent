@@ -1,7 +1,10 @@
 """Offline lexical screening of proposed contributions against saved quotations."""
 from datetime import datetime, timezone
 import re
-from typing import Annotated
+from typing import Annotated, Literal
+import json
+import sqlite3
+from contextlib import closing
 from pydantic import Field
 from schemas.research import Contract
 from services.arxiv_identity import recognized_arxiv_identifier
@@ -15,6 +18,7 @@ Text = Annotated[str, Field(max_length=500)]
 class Proposal(Contract):
     problem: Text = ""
     method: Text = ""
+    aliases: list[Annotated[str, Field(min_length=1, max_length=150)]] = Field(default_factory=list, max_length=8)
     dataset: Text = ""
     metric: Text = ""
     conditions: Text = ""
@@ -31,8 +35,12 @@ def terms(text):
 
 
 def review(run, proposal):
-    queries = {k: terms(v) for k, v in proposal.model_dump().items() if v}
-    if not queries or not all(queries.values()):
+    if proposal.aliases and not proposal.method:
+        raise ValueError("Provide a proposed method before adding aliases.")
+    queries = {k: [(v, terms(v))] for k, v in proposal.model_dump(exclude={"aliases"}).items() if v}
+    if proposal.aliases:
+        queries["method"].extend((a, terms(a)) for a in proposal.aliases)
+    if not queries or any(not words for options in queries.values() for _, words in options):
         raise ValueError("Enter meaningful search terms in each nonempty field.")
     ranked, excluded, partial = [], [], []
     for paper in run.papers:
@@ -45,11 +53,13 @@ def review(run, proposal):
             partial.append(src.id)
         passages = [(e, terms(e.quote)) for e in paper.evidence]
         fields, score = {}, 0
-        for dimension, wanted in queries.items():
-            e, words = max(passages, key=lambda pair: len(pair[1] & wanted))
+        for dimension, options in queries.items():
+            _, label, wanted, e, words = max(
+                ((len(words & wanted) / len(wanted), label, wanted, e, words)
+                 for label, wanted in options for e, words in passages), key=lambda x: x[0])
             overlap = sorted(words & wanted)
             score += len(overlap) / len(wanted)
-            fields[dimension] = dict(id=e.id, page=e.page, quote=e.quote, terms=overlap) if overlap else None
+            fields[dimension] = dict(matched_query=label, id=e.id, page=e.page, quote=e.quote, terms=overlap) if overlap else None
         if score:
             arxiv = recognized_arxiv_identifier(src.uri)
             ranked.append((score, src, re.sub(r"v[0-9]+$", "", arxiv) if arxiv else None, fields))
@@ -66,3 +76,43 @@ def review(run, proposal):
                 proposal=proposal, novelty="unverified", status="matches" if papers else
                 ("no_match" if usable else "insufficient"), searched=usable, excluded=excluded,
                 partial=partial, duplicates=len(ranked)-len(papers), total=len(papers), papers=papers[:10])
+
+
+class Annotation(Contract):
+    proposal: Proposal
+    snapshot: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_id: str
+    evidence_id: str
+    field: Literal["problem", "method", "dataset", "metric", "conditions"]
+    verdict: Literal["overlap", "difference", "counterexample", "uncertain"]
+    note: str = Field(min_length=1, max_length=2000)
+
+
+def _database(store):
+    db = sqlite3.connect(store.root / "novelty.sqlite3", timeout=10)
+    db.execute("CREATE TABLE IF NOT EXISTS notes(run_id TEXT NOT NULL, data TEXT NOT NULL)")
+    return db
+
+
+def save_annotation(store, run_id, annotation):
+    run = store.load(run_id)
+    report = review(run, annotation.proposal)
+    if report["snapshot"] != annotation.snapshot:
+        raise ValueError("Sources changed. Search again before saving.")
+    paper = next((p for p in report["papers"] if p["source_id"] == annotation.source_id), None)
+    hit = paper and paper["fields"].get(annotation.field)
+    if not hit or hit["id"] != annotation.evidence_id:
+        raise ValueError("Passage does not match this comparison.")
+    record = dict(**annotation.model_dump(), passage=hit, title=paper["title"],
+                  saved_at=report["searched_at"].isoformat(), searched=report["searched"],
+                  total=report["total"], excluded=report["excluded"], partial=report["partial"])
+    with closing(_database(store)) as db, db:
+        db.execute("INSERT INTO notes VALUES(?,?)", (run_id, json.dumps(record, ensure_ascii=False)))
+    return record
+
+
+def history(store, run_id):
+    snapshot = source_hash(store.load(run_id))
+    with closing(_database(store)) as db:
+        rows = db.execute("SELECT data FROM notes WHERE run_id=? ORDER BY rowid DESC LIMIT 50", (run_id,))
+        return [dict(item, stale=item["snapshot"] != snapshot) for item in map(lambda r: json.loads(r[0]), rows)]

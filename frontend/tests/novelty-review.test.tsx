@@ -3,17 +3,24 @@ import {render,screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import NoveltyReview from '@/components/NoveltyReview';
 import {researchApi} from '@/lib/research-api';
-vi.mock('@/lib/research-api',()=>({researchApi:{noveltyReview:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{noveltyReview:vi.fn(),saveNoveltyNote:vi.fn(),noveltyNotes:vi.fn()}}));
 
 test('opens matching evidence and clears results after edits',async()=>{
  const open=vi.fn();
- vi.mocked(researchApi.noveltyReview).mockResolvedValue({run_id:'run',searched:1,excluded:[],partial:[],duplicates:0,total:1,status:'matches',papers:[{source_id:'s',title:'Study',fields:{method:{id:'e',quote:'A matching passage',page:2,terms:['test']},dataset:null}}]});
+ vi.mocked(researchApi.noveltyReview).mockResolvedValue({run_id:'run',snapshot:'hash',searched:1,excluded:[],partial:[],duplicates:0,total:1,status:'matches',papers:[{source_id:'s',title:'Study',fields:{method:{id:'e',quote:'A matching passage',page:2,terms:['test']},dataset:null}}]});
  render(<NoveltyReview runId="run" onEvidence={open}/>);
  await userEvent.click(screen.getByText('Find similar work'));
  await userEvent.type(screen.getByLabelText('Proposed method'),'test');
+ await userEvent.type(screen.getByLabelText('Method aliases (one per line)'),'alias');
  await userEvent.click(screen.getByText('Search saved papers'));
  await userEvent.click(await screen.findByText('Inspect page 2'));
  expect(open).toHaveBeenCalledWith('e','s');
+ expect(researchApi.noveltyReview).toHaveBeenCalledWith('run',{method:'test',aliases:['alias']});
+ await userEvent.click(screen.getByText('Annotate passage'));
+ await userEvent.selectOptions(screen.getByLabelText('Assessment'),'counterexample');
+ await userEvent.type(screen.getByLabelText('Reason'),'Prior use');
+ await userEvent.click(screen.getByText('Save comparison'));
+ expect(researchApi.saveNoveltyNote).toHaveBeenCalledWith('run',expect.objectContaining({verdict:'counterexample',evidence_id:'e',snapshot:'hash'}));
  expect(screen.getByText('No matching quotation')).toBeInTheDocument();
  await userEvent.type(screen.getByLabelText('Proposed method'),'s');
  expect(screen.queryByText('Study')).toBeNull();

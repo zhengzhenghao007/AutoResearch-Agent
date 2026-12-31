@@ -52,6 +52,39 @@ def test_local_api(tmp_path):
         assert client.post(path, json={}).status_code == 400
         result = client.post(path, json={"method":"conformal prediction"})
         assert result.status_code == 200
-        assert result.json()["papers"][0]["fields"]["method"]["id"]
+        report = result.json()
+        paper = report["papers"][0]
+        url = f"/api/research/runs/{run.id}/novelty-notes"
+        body = dict(proposal=report["proposal"], snapshot=report["snapshot"], source_id=paper["source_id"],
+                    evidence_id=paper["fields"]["method"]["id"], field="method", verdict="difference", note="Design differs")
+        saved = client.post(url, json=body)
+        assert saved.status_code == 200
+        assert client.get(url).json()["items"][0]["note"] == "Design differs"
     finally:
         app.dependency_overrides.pop(get_workflow)
+
+
+def test_alias_snapshot_and_counterexample(tmp_path):
+    from services.novelty_review import Annotation, save_annotation, history
+    from services.research_store import ResearchStore
+    run = corpus()
+    store = ResearchStore(tmp_path)
+    store.save(run)
+    q = Proposal(method="xyzunknown", aliases=["conformal prediction"])
+    report = review(run, q)
+    row = report["papers"][0]
+    hit = row["fields"]["method"]
+    assert hit["matched_query"] == "conformal prediction"
+    a = Annotation(proposal=q, snapshot=report["snapshot"], source_id=row["source_id"],
+                   field="method", evidence_id=hit["id"], verdict="counterexample", note="Prior use")
+    assert history(store, run.id) == []
+    with pytest.raises(ValueError):
+        save_annotation(store, run.id, a.model_copy(update={"evidence_id":"fake"}))
+    save_annotation(store, run.id, a)
+    saved = history(store, run.id)[0]
+    assert saved["passage"]["quote"] == hit["quote"] and not saved["stale"]
+    run.papers[0].document.source.sha256 = "e"*64
+    store.save(run)
+    assert history(store, run.id)[0]["stale"]
+    with pytest.raises(ValueError):
+        save_annotation(store, run.id, a)
