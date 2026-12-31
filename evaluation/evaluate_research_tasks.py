@@ -78,6 +78,7 @@ def baseline_selection(run, limit=6):
 def evaluate(root: Path, repeats=3, work_dir=None, snapshot=None):
     from schemas.research_tasks import ResearchTaskCreate, TaskBudget
     from services.research_tasks import ResearchTaskExecutor
+    from services.research_decision import decide
     from services.research_store import ResearchStore
     if repeats < 1:
         raise ValueError('repeats must be positive')
@@ -113,7 +114,10 @@ def evaluate(root: Path, repeats=3, work_dir=None, snapshot=None):
                     if task.status in {'completed', 'incomplete', 'cancelled', 'failed', 'stale', 'budget_exhausted'}:
                         break
                     # Recreate service after every durable step to exercise resume.
-                    task = ResearchTaskExecutor(store).next(run.id, task.id)
+                    advice = decide(task)
+                    if advice.action != 'run_step' or not advice.step_id:
+                        raise ValueError(f'Offline decision stopped at {advice.action}')
+                    task = ResearchTaskExecutor(store).next(run.id, task.id, expected_step_id=advice.step_id)
                 else:
                     raise RuntimeError('Executor failed to stop within evaluation step bound')
                 latency = perf_counter() - start

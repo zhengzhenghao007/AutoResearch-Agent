@@ -22,7 +22,7 @@ def recall(ranked, gold):
     return len(set(ranked[:10]) & gold) / len(gold) if gold else None
 
 
-def packet(run):
+def packet(run, proposals=CASES):
     sources, hashes, arxiv = {}, set(), set()
     for paper in run.papers:
         src = paper.document.source
@@ -36,18 +36,18 @@ def packet(run):
         raise ValueError("Evaluation requires a nonempty corpus.")
     return dict(version=1, snapshot=source_hash(run), reviewer=None, sources=sources,
                 cases=[dict(id=name, proposal=q.model_dump(), relevant=dict.fromkeys(sources))
-                       for name, q in CASES.items()])
+                       for name, q in proposals.items()])
 
 
-def evaluate(run, data):
-    expected = packet(run)
+def evaluate(run, data, proposals=CASES):
+    expected = packet(run, proposals)
     if not isinstance(data, dict) or set(data) != set(expected):
         raise ValueError("Invalid review packet.")
     reviewer = data["reviewer"]
     if reviewer is not None and (not isinstance(reviewer, str) or not reviewer.strip()):
         raise ValueError("Invalid reviewer.")
     cases = data["cases"]
-    if not isinstance(cases, list) or len(cases) != len(CASES):
+    if not isinstance(cases, list) or len(cases) != len(proposals):
         raise ValueError("Case set changed.")
     rows = []
     for case, original in zip(cases, expected["cases"]):
@@ -61,7 +61,7 @@ def evaluate(run, data):
     if expected != data:
         raise ValueError("Corpus, snapshot or proposal changed.")
     for case in cases:
-        result = review(run, CASES[case["id"]])
+        result = review(run, proposals[case["id"]])
         ranked = [p["source_id"] for p in result["papers"]]
         labels = case["relevant"]
         gold = {sid for sid, value in labels.items() if value}

@@ -110,3 +110,19 @@ def test_output_diagnostics_distinguish_added_and_removed_evidence():
     diff = output_changes([row], [other])
     assert diff["trials"][0]["baseline"] == {"selection":"changed","added":2,"removed":1}
     assert output_changes([row], [row]) == {"trials":[]}
+
+
+def test_missing_dependency_does_not_modify_parent(tmp_path, monkeypatch):
+    def worker(folder, spec):
+        raise ModuleNotFoundError("fixture dependency unavailable")
+    monkeypatch.setattr(runner, "_worker", worker)
+    spec = ExperimentSpec()
+    prior = dict(attempt_id="a"*32, status="completed", inputs=runner.inputs(spec))
+    folder = tmp_path / prior["attempt_id"]
+    folder.mkdir()
+    original = json.dumps(prior)
+    (folder / "manifest.json").write_text(original)
+    result = runner.execute(tmp_path, spec, previous=prior)
+    assert result["status"] == "failed" and "ModuleNotFoundError" in result["error"]
+    assert (folder / "manifest.json").read_text() == original
+    assert result["attempt_id"] != prior["attempt_id"]

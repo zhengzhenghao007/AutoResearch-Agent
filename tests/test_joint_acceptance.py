@@ -1,0 +1,101 @@
+from copy import deepcopy
+
+import pytest
+
+from evaluation.joint_acceptance import accept, reference_labels, evaluate_recall
+from services import experiment_runner as runner
+from schemas.research import ResearchRun
+
+
+def test_four_modules_offline(tmp_path):
+    result = accept(tmp_path)
+    assert result["engineering"] == "passed"
+    assert result["scientific"] == "demo_only"
+    assert result["recall"]["summary"] is None
+    assert result["related_work"]["macro_recall_at_10"] is None
+    assert result["support"]["executor"]["mean"] is None
+    assert result["original"] != result["replay"]
+    assert len(result["trials"]) == 5
+    for trial in result["trials"]:
+        assert trial["steps"] > 0 and trial["task_id"]
+        assert trial["action"] in ("review", "suggest_search")
+        assert trial["novelty"] == "unverified"
+        assert max(trial["baseline_count"], trial["executor_count"]) <= 6
+    assert any(t["related"] for t in result["trials"])
+    assert (tmp_path / "acceptance.json").exists()
+
+
+def test_recall_requires_complete_bound_labels():
+    run = ResearchRun.model_validate_json(runner.CORPUS.read_bytes())
+    cases = runner.CASES[:1]
+    packet = reference_labels(run, cases)
+    a, b = [e.model_dump() for p in run.papers for e in p.evidence][:2]
+    trial = dict(case_id=cases[0]["id"], repeat=1, baseline=dict(selected=[a]), executor=dict(selected=[a,b]))
+    report = dict(cases=cases,trials=[trial],provenance={"corpus_sha256":"test"})
+    labels = deepcopy(packet)
+    labels["reviewer"] = "fixture"
+    judgments = labels["cases"][0]["relevant"]
+    judgments[a["id"]] = True
+    assert evaluate_recall(report, packet, labels)["summary"] is None
+    for key in judgments:
+        judgments[key] = key in (a["id"], b["id"])
+    summary = evaluate_recall(report, packet, labels)["summary"]
+    assert summary["baseline"]["mean"] == .5
+    assert summary["executor"]["mean"] == 1
+    assert summary["paired_delta"]["mean"] == .5
+    labels["snapshot"] = "changed"
+    with pytest.raises(ValueError):
+        evaluate_recall(report, packet, labels)
+
+
+def test_public_case_cannot_be_declared_holdout(tmp_path):
+    with pytest.raises(ValueError, match="overlap"):
+        accept(tmp_path, corpus=runner.CORPUS, questions=[dict(question="Missing?", keywords=["missing"])])
+
+
+def test_external_input_and_cli_measurement_gate(tmp_path, monkeypatch):
+    import json
+    import sys
+    from evaluation.joint_acceptance import main
+    from schemas.research import CATEGORIES, Claim, Document, Evidence, Page, PaperEvidence, Review, Source
+    from services.literature_synthesis import build_suggestions, synthesize
+
+    quote = "We use a median filter to remove impulsive noise."
+    paper = PaperEvidence(
+        document=Document(source=Source(id="paper", title="Synthetic fixture", uri="upload:fixture", sha256="c"*64),
+                          pages=[Page(number=1, text=quote)], total_pages=1),
+        evidence=[Evidence(id="e1", source_id="paper", page=1, quote=quote)],
+        claims=[Claim(id="c1", text=quote, category="method", evidence_ids=["e1"])],
+        missing_fields=[k for k in CATEGORIES if k != "method"])
+    run = ResearchRun(id="d"*32, topic="filters", plan=[], papers=[paper],
+                      review=Review(approved=True, issues=[]), artifacts=synthesize([paper]),
+                      generated_claims=build_suggestions([paper]))
+    corpus, questions = tmp_path/"run.json", tmp_path/"questions.json"
+    corpus.write_text(run.model_dump_json(), encoding="utf8")
+    questions.write_text(json.dumps([dict(question="Which filter removes noise?", keywords=["median"])]))
+    args = ["accept", "--require-measurement", "--corpus", str(corpus), "--questions", str(questions)]
+    monkeypatch.setattr(sys, "argv", args + ["--output", str(tmp_path/"pending")])
+    assert main() == 2
+    packet = json.loads((tmp_path/"pending"/"reference-labels.json").read_bytes())
+    packet["reviewer"] = "synthetic test"
+    packet["cases"][0]["relevant"]["e1"] = True
+    labels = tmp_path/"labeled.json"
+    labels.write_text(json.dumps(packet))
+    papers = json.loads((tmp_path/"pending"/"paper-labels.json").read_bytes())
+    papers["reviewer"] = "synthetic test"
+    papers["cases"][0]["relevant"]["paper"] = True
+    paper_file = tmp_path/"papers.json"
+    paper_file.write_text(json.dumps(papers))
+    votes = json.loads((tmp_path/"pending"/"blind-review.json").read_bytes())
+    for item in votes["items"]:
+        item.update(reviewer="synthetic test", reason="test only", verdict="partial")
+    vote_file = tmp_path/"votes.json"
+    vote_file.write_text(json.dumps(votes))
+    monkeypatch.setattr(sys, "argv", args + ["--output", str(tmp_path/"scored"), "--labels", str(labels),
+                                            "--paper-labels", str(paper_file), "--review", str(vote_file)])
+    assert main() == 0
+    saved = json.loads((tmp_path/"scored"/"acceptance.json").read_bytes())
+    assert saved["related_work"]["macro_recall_at_10"] == 1
+    assert saved["support"]["executor"]["mean"] == 0
+    assert saved["recall"]["summary"]["baseline"]["mean"] == 1
+    assert saved["recall"]["summary"]["executor"]["mean"] == 1

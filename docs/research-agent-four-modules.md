@@ -317,3 +317,65 @@ python -m evaluation.verify_evidence_diff diff.json --root data/research_runs/re
 核验需要两份 manifest.json、两份 results.json 及原实验的 run.json。示范实验默认读取仓库中的示范语料；若语料单独归档，可通过 --corpus 指定保存的 run.json。每个文件上限 32 MiB。工具只读本地文件，不使用数据库，不启动实验。运行清单包含环境信息，语料含论文页文，分享前需检查权限。
 
 核验检查运行编号、父子关系、输入一致性、原始结果与语料摘要，再从快照重算引文绑定、指标、排名及上下文，逐项比对导出的差异。JSON 中 verified 对应退出码 0，invalid 对应 1，命令行参数错误对应 2。errors 列出文件及异常类型，diff.json 代表命令行指定的报告。缺少基础文件时，相关内容核验会跳过。该核验无法识别全套材料被同时替换，也不认证原始 PDF、科研结论或报告作者。
+## P10 四模块联合验收
+
+**工程状态**　公开案例三轮通过。正式效果待独立留出集和人工标注。固定测试由 tests/test_joint_acceptance.py 进入现有离线 CI 测试集。
+
+### 复核公开案例
+
+在项目根目录执行以下命令，输出目录须为空或尚未创建。已有报告不会被覆盖。
+
+```powershell
+python -m evaluation.joint_acceptance --output .verification/p10-demo --repeats 3
+```
+
+1. P7 在每个检查点调用 decide，以建议的步骤编号提交任务。保存决策理由、缺口和终止动作。建议补检时本次离线验收不会访问外部数据库。
+2. P8 以任务问题为 problem，在同一论文快照上检索相似工作，保留匹配词、引文、页码及排除项。未命中时仍保持 unverified。
+3. P9 运行轮流抽取方法类引文的基线及子问题检索，每种方法每题每轮至多六段。真实子进程复跑后核对规范化结果、决策轨迹、相似工作排名和盲审条目。复跑时分配新任务编号。
+4. P6 校验标签与问题、来源和引文的绑定。先按每道题平均轮次，再对有正例的题目等权平均。报告中的 paired_delta 为同题同轮 Agent 得分减基线得分，空分母不记零。未完成全部证据相关性判断时不计算 Recall@6。
+
+本次公开联调包含 3 篇论文、262 条保存的证据、5 题各 3 轮。原运行与复跑分别记录 48 个决策步骤，规范化输出摘要相同。表中数量为每轮的检索结果，不表示相关性或正确性。
+
+| 案例 | 基线引文 | Agent 引文 | 相似论文候选 | 终止动作 |
+|---|---:|---:|---:|---|
+| missing_inputs | 6 | 6 | 3 | 人工复核 |
+| perturbed_inputs | 6 | 6 | 3 | 人工复核 |
+| sparse_regions | 6 | 6 | 3 | 人工复核 |
+| lexical_decoy | 6 | 3 | 1 | 人工复核 |
+| absent_topic | 6 | 0 | 0 | 建议补检 |
+
+干扰题仍有词项误命中。公开题库只用来检查流程，三篇论文不足以评估大规模检索的前十名召回率。公开案例即使填入标签也保持 demo_only。
+
+### 正式验收的输入和操作
+
+独立留出集应在开发及调参时隔离。提供已保存的 ResearchRun JSON 和 1 至 5 道预先确定的问题。工具拒绝与示范论文的 SHA-256 重合及重复论文，无法证明语料独立、论文版本无交叉或审核人身份真实。选题和审核应由研究人员独立完成。每道主问题最长 500 字符，最多 6 个检索子问题及 1 至 6 个英文评分关键词。以下仅演示 questions.json 格式。
+
+```json
+[
+  {
+    "question": "Which filters reduce impulsive noise?",
+    "subquestions": ["impulsive noise removal", "filter comparison"],
+    "keywords": ["median", "noise"]
+  }
+]
+```
+
+```powershell
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --output .verification/p10-prepare --repeats 3
+```
+
+将以下空白材料复制到审核目录，审核时不提供算法排名和实验结果。只填写指定字段。先独立判断全量相关性，再进行引文支持审核。
+
+| 文件 | 审核范围 | 填写及计分 |
+|---|---|---|
+| reference-labels.json | 每题 × 全部已保存证据，含两种方法都漏掉的证据 | 填写 reviewer，逐项填写 relevant 的 true 或 false。分母为该题全部相关证据 ID 数。无正例题在 no_targets 单列 |
+| paper-labels.json | 每题 × 全部论文 | 填写 reviewer 与逐篇 relevant，计算论文 Recall@10。与 P8 原固定三题的审核包分开 |
+| blind-review.json | 去重后的入选引文 | 在 Reading & Evidence 导入，填写审核人、判定、理由并导出 review.json。严格支持率排除未审及 unclear，配对差需要两种方法都完全覆盖 |
+
+```powershell
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --review reviewed/review.json --output .verification/p10-reviewed --repeats 3 --require-measurement
+```
+
+acceptance.json 包含快照、两次运行编号、任务编号、决策、相似工作与逐题评分。运行子目录保存清单及原始结果。submitted-*.json 保留提交的标签。报告含论文引文、审核信息及本地运行记录，按项目权限保存。
+
+默认退出码 0 表示工程流程通过。--require-measurement 额外要求非公开语料、完整证据标签及至少一道有正例的题目，未满足时退出码为 2。命令行参数错误也会返回 2，应同时检查报告是否存在及其中的 scientific 字段。运行或输入校验失败返回 1。measured 仅说明已计算证据召回率。论文召回率、引文支持率和审核覆盖率需分别核查。未预设效果提升阈值，不能由退出码推断 Agent 优于基线。
