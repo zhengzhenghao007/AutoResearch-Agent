@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 import hashlib
 import json
 from typing import Annotated
+import re
 import sqlite3
 import threading
 import time
@@ -77,6 +78,11 @@ class ExperimentJobs:
                 id TEXT PRIMARY KEY, project TEXT NOT NULL, attempt TEXT NOT NULL,
                 created REAL NOT NULL, fingerprint TEXT NOT NULL, packet TEXT NOT NULL,
                 summary TEXT NOT NULL, UNIQUE(project, attempt, fingerprint))""")
+
+            db.execute("""CREATE TABLE IF NOT EXISTS comparison_history(
+                project TEXT NOT NULL, baseline TEXT NOT NULL, candidate TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, report TEXT NOT NULL,
+                UNIQUE(project, baseline, candidate, fingerprint))""")
 
     @contextmanager
     def db(self):
@@ -177,13 +183,45 @@ class ExperimentJobs:
             raise ValueError("Invalid joint review packet.") from exc
         return dict(result, baseline=baseline, candidate=candidate)
 
+    def _review_report(self, identity):
+        from evaluation.quality_review import joint
+        pair = re.fullmatch(r"pool-([0-9a-f]{32})-([0-9a-f]{32})", identity)
+        if pair:
+            return joint(*self._comparison_reports(*pair.groups()))
+        return self._report(identity)
+
+    def save_comparison(self, baseline, candidate, revision, allowed_drop):
+        from evaluation.research_quality import digest
+        scope = f"pool-{baseline}-{candidate}"
+        packet = self.saved_review(scope, revision)
+        result = self.compare_attempts(baseline, candidate, packet, float(allowed_drop))
+        result.update(revision=revision, snapshot_hash=packet["snapshot_hash"])
+        fingerprint = digest(result)
+        with self.db() as db:
+            prior = db.execute("""SELECT report FROM comparison_history
+                WHERE project=? AND baseline=? AND candidate=? AND fingerprint=?""",
+                (self.run_id, baseline, candidate, fingerprint)).fetchone()
+            if prior:
+                return json.loads(prior["report"])
+            result.update(id=uuid4().hex, created=time.time())
+            db.execute("INSERT INTO comparison_history VALUES(?,?,?,?,?)",
+                       (self.run_id, baseline, candidate, fingerprint, json.dumps(result, allow_nan=False)))
+        return result
+
+    def comparisons(self, baseline, candidate):
+        with self.db() as db:
+            rows = db.execute("""SELECT report FROM comparison_history
+                WHERE project=? AND baseline=? AND candidate=? ORDER BY rowid DESC""",
+                (self.run_id, baseline, candidate))
+            return [json.loads(row["report"]) for row in rows]
+
     def _reconcile(self, identity, first, second, decision=None):
         from evaluation.quality_review import reconcile
         from evaluation.research_quality import digest
         originals = {r["id"] for r in self.reviews(identity) if not r.get("merge")}
         if first == second or not {first, second} <= originals:
             raise ValueError("Select two different original reviews of this experiment.")
-        report = self._report(identity)
+        report = self._review_report(identity)
         a = self.saved_review(identity, first)
         b = self.saved_review(identity, second)
         pair = digest([identity, first, second, a["snapshot_hash"]])
@@ -216,12 +254,15 @@ class ExperimentJobs:
 
     def _save_review(self, identity, packet, merge=None):
         from evaluation.research_quality import digest, score
-        report = self._report(identity)
+        report = self._review_report(identity)
         try:
             encoded = json.dumps(packet, ensure_ascii=False, allow_nan=False)
             if len(encoded.encode()) > 20 * 1024 * 1024:
                 raise ValueError()
             rows = score(report, packet)
+            if identity.startswith("pool-"):
+                for index, row in enumerate(rows):
+                    row["version"] = "reference" if index < len(rows) // 2 else "candidate"
         except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError("Invalid review. Check the snapshot, quotations, reviewer and reasons.") from exc
         reviewed = sum(item["verdict"] is not None for item in packet["items"])

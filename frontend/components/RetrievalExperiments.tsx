@@ -96,7 +96,7 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
      <button type="button" onClick={()=>refresh(v=>v+1)}>Refresh history</button>
    </div>
    {(error || loadError) && <p role="alert">{error || loadError}</p>}
-   <ExperimentComparison runId={runId} attempts={rows}/>
+   <ExperimentComparison readOnly={readOnly} runId={runId} attempts={rows}/>
    {rows.map(row=><article key={row.id}>
      <h4>{row.id.slice(0,8)} · {row.status}</h4>
      <p>{row.cases?.length ? 'Project evidence' : row.case ? row.case.question+' · '+row.case.subquestions.join(', ') : 'Demo'} {row.corpus && ' · Corpus '+row.corpus.slice(0,12)}</p>

@@ -15,7 +15,7 @@ export type ReviewComparison = {
 export type ExperimentReview = {
  merge?:{first:string;second:string;agreed:number;resolved:number;pending:number};
  id:string; created:number; snapshot_hash:string; reviewed:number; total:number;
- rows:Array<{case_id:string;repeat:number;method:string;unique:number;reviewed:number;
+ rows:Array<{version?:'reference'|'candidate';case_id:string;repeat:number;method:string;unique:number;reviewed:number;
    unclear:number;coverage:number|null;strict_support:number|null}>;
 };
 
@@ -25,3 +25,7 @@ export type AttemptComparison =
      reason:'empty'|'unreviewed'|'unclear'
    }>}
  | {status:'pass'|'regression';delta:number;before:number;after:number};
+
+export type SavedComparison = AttemptComparison & {
+ id:string;created:number;revision:string;baseline:string;candidate:string;allowed_drop:number;
+};

@@ -440,3 +440,17 @@ def compare_attempts(run_id: str, baseline: str, candidate: str, request: Compar
                      flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: ExperimentJobs(flow.store, run_id).compare_attempts(
         baseline, candidate, request.packet, request.allowed_drop))
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{baseline}/compare/{candidate}/history')
+def comparison_history(run_id: str, baseline: str, candidate: str,
+                       flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).comparisons(baseline, candidate)})
+
+
+@router.post('/runs/{run_id}/retrieval-experiments/{baseline}/compare/{candidate}/history/{revision}')
+def save_comparison(run_id: str, baseline: str, candidate: str, revision: str,
+                    flow: Annotated[EvidenceWorkflow, Depends(get_workflow)],
+                    allowed_drop: Annotated[float, Query(ge=0, le=1)] = 0):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).save_comparison(
+        baseline, candidate, revision, allowed_drop))

@@ -6,8 +6,8 @@ import type {ExperimentReview,ReviewComparison} from '@/types/retrieval-experime
 
 const rate=(n:number|null)=>n===null?'N/A':(100*n).toFixed(1)+'%';
 
-export default function ExperimentReviews({runId,attempt,readOnly}:{
-  runId:string;attempt:string;readOnly:boolean;
+export default function ExperimentReviews({runId,attempt,readOnly,onScore}:{
+  runId:string;attempt:string;readOnly:boolean;onScore?:(revision:string)=>Promise<void>;
 }){
  const [history,setHistory]=useState<ExperimentReview[]>([]);
  const [selected,setSelected]=useState('');
@@ -67,8 +67,8 @@ export default function ExperimentReviews({runId,attempt,readOnly}:{
    setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  return <details onToggle={e=>{if(e.currentTarget.open && !busy) void perform(refresh);}}>
-   <summary>Human reviews</summary>
-   <p>Import the review exported from Reading &amp; Evidence. Reviewer names, reasons and quotations are saved with this experiment. Identical files reuse the existing version.</p>
+   <summary>{onScore?'Shared pool reviews':'Human reviews'}</summary>
+   <p>Import the review exported from Reading &amp; Evidence. Reviewer names, reasons and quotations are saved with the selected experiment or pair. Identical files reuse the existing version.</p>
    <label>Import reviewed JSON<input type="file" accept=".json" disabled={busy || readOnly} onChange={e=>{
      const file=e.target.files?.[0];
      e.target.value='';
@@ -82,6 +82,7 @@ export default function ExperimentReviews({runId,attempt,readOnly}:{
        {history.map(item=><option key={item.id} value={item.id}>{new Date(item.created*1000).toLocaleString()} · {item.id.slice(0,8)}{item.merge?' · Merged':''}</option>)}
      </select></label>
      <button type="button" disabled={busy} onClick={()=>perform(()=>download(current.id))}>Download saved review</button>
+     {onScore && <button type="button" disabled={busy||readOnly} onClick={()=>perform(()=>onScore(current.id))}>Score and save comparison</button>}
      {current.merge ? <p>Merged {current.merge.first.slice(0,8)} + {current.merge.second.slice(0,8)} · {current.merge.agreed} agreed · {current.merge.resolved} resolved · {current.merge.pending} pending</p>
       : originals.length>1 && <fieldset disabled={busy}>
        <legend>Independent review</legend>
@@ -97,7 +98,7 @@ export default function ExperimentReviews({runId,attempt,readOnly}:{
          {disputes.length ? <>
            <ul>{disputes.map(r=><li key={r.uid}>Disputed item {r.uid.slice(0,12)}</li>)}</ul>
            <button type="button" onClick={exportAudit}>Download dispute audit</button>
-           <p>In Reading &amp; Evidence, open the blank blind review and this audit. A third reviewer must decide every dispute. Keep the same version order here.</p>
+           <p>In Reading &amp; Evidence, open {onScore?'the shared blind pool':'the blank blind review'} and this audit. A third reviewer must decide every dispute. Keep the same version order here.</p>
            <label>Import decision and save merge<input type="file" accept=".json" disabled={readOnly} onChange={e=>{
              const file=e.target.files?.[0];e.target.value='';
              if(file) void perform(()=>merge(current.id,file));
@@ -109,8 +110,8 @@ export default function ExperimentReviews({runId,attempt,readOnly}:{
      <p>Coverage includes unclear verdicts. Strict support excludes unclear and unreviewed items. N/A means no eligible items.</p>
      <div style={{overflowX:'auto'}}><table>
        <thead><tr><th>Question</th><th>Repeat</th><th>Method</th><th>Reviewed</th><th>Unclear</th><th>Coverage</th><th>Strict support</th></tr></thead>
-       <tbody>{current.rows.map(r=><tr key={[r.case_id,r.repeat,r.method].join(':')}>
-         <td>{r.case_id}</td><td>{r.repeat}</td><td>{r.method}</td><td>{r.reviewed}/{r.unique}</td>
+       <tbody>{current.rows.map(r=><tr key={[r.version,r.case_id,r.repeat,r.method].join(':')}>
+         <td>{r.version && r.version+' · '}{r.case_id}</td><td>{r.repeat}</td><td>{r.method}</td><td>{r.reviewed}/{r.unique}</td>
          <td>{r.unclear}</td><td>{rate(r.coverage)}</td><td>{rate(r.strict_support)}</td>
        </tr>)}</tbody>
      </table></div>

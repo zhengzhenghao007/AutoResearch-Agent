@@ -72,6 +72,9 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     assert client.post(pair, json={}).status_code == 400
     comparison = f"{url}/{identity}/compare/other"
     assert client.get(comparison).status_code == 400
+    assert client.get(comparison + "/history").json() == {"items": []}
+    assert client.post(comparison + "/history/missing?allowed_drop=2").status_code == 422
+    assert client.post(comparison + "/history/missing?allowed_drop=0").status_code == 400
     assert client.post(comparison, json={"packet": {}, "allowed_drop": 2}).status_code == 422
 
 
@@ -150,6 +153,30 @@ def test_batch_separates_queries_from_scoring(tmp_path):
     result = jobs.compare_attempts(identity, candidate, packet, 0)
     assert result["status"] == "pass" and result["delta"] == 0
     assert result["before"] == result["after"] == 1
+    from copy import deepcopy
+    scope = f"pool-{identity}-{candidate}"
+    first = jobs.import_review(scope, packet)
+    other = deepcopy(packet)
+    for item in other["items"]:
+        item["reviewer"] = "second"
+    other["items"][0]["verdict"] = "partial"
+    second = jobs.import_review(scope, other)
+    preview = jobs.compare_reviews(scope, first, second)
+    decision = jobs.comparison_pool(identity, candidate)
+    decision["review_pair"] = preview["review_pair"]
+    decision["items"][0].update(verdict="support", reviewer="judge", reason="fixture")
+    merged = jobs.merge_reviews(scope, first, second, decision)
+    assert {r["version"] for r in jobs.reviews(scope)[0]["rows"]} == {"reference", "candidate"}
+    saved = jobs.save_comparison(identity, candidate, merged, .05)
+    assert saved["status"] == "pass" and saved["revision"] == merged
+    assert jobs.save_comparison(identity, candidate, merged, .05) == saved
+    jobs.save_comparison(identity, candidate, merged, 0)
+    reopened = ExperimentJobs(store, run.id)
+    assert [r["allowed_drop"] for r in reopened.comparisons(identity, candidate)] == [0, .05]
+    assert reopened.comparisons(candidate, identity) == []
+    assert reopened.saved_review(scope, merged) == dict(packet, items=[decision["items"][0], *packet["items"][1:]])
+    with pytest.raises(ValueError):
+        jobs.save_comparison(candidate, identity, merged, 0)
     packet["items"][0]["quote"] += " altered"
     with pytest.raises(ValueError):
         jobs.compare_attempts(identity, candidate, packet, 0)
