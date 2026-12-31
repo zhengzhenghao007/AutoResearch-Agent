@@ -191,3 +191,11 @@ python -m evaluation.research_quality score examples/research-execution/results.
 在 Compare 的 Proposed method 填写方法名，Method aliases 每行一个别名，最多八个，每个不超过 150 字符。每个别名独立计算词项覆盖率，方法维度采用最高分并显示命中的检索词。别名由用户提供，检索不会自动断定两个方法等价。
 
 展开 Annotate passage，选择重合、差异、反例或不确定，填写理由并保存。后端重新检索并校验来源快照、维度和引文 ID。仅保存主动标注的结果及其检索条件和范围统计。记录保存在项目存储目录的 novelty.sqlite3，备份时一并保留。Load comparison history 显示当前记录最近 50 条标注。来源快照变化后保留历史引文并停用原文跳转。
+
+## P8 外部查新
+
+Compare → Find similar work 中先搜索本地材料，再展开 External prior-work search。核对可编辑的检索词，选择 arXiv、Crossref、OpenAlex 或 Semantic Scholar，逐次授权后提交。只有检索词及必要的数据库查询参数会发送到所选服务。修改词或库会撤销勾选。若本地来源已变化，请重新做本地比较。
+
+每库仅取首批最多五条。结果按库标示 Metadata only、No results、Failed 或 Outcome unknown。最后一项表示尚未收到完整结果或请求中断，应先查看历史。任何一种结果均不能证明首创。Load prior-work searches 显示本记录查新批次和来源过期提示。Library 的已保存检索可继续用于候选核查与全文获取。
+
+查新沿用 metadata_searches.sqlite3 的项目批次限额和数据源冷却期，与普通文献搜索共享。外部查新独立于 P7 任务补检，不会自动运行。

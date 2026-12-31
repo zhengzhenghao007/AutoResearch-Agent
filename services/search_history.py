@@ -16,9 +16,9 @@ def database(store):
         yield db
 
 
-def search_and_save(store, run_id, request, search=multi_search, *, authorization=None):
+def search_and_save(store, run_id, request, search=multi_search, *, authorization=None, novelty_snapshot=None):
     store.load(run_id)
-    batch = SearchBatch(run_id=run_id, request=request, sources=[], groups=[],
+    batch = SearchBatch(novelty_snapshot=novelty_snapshot, run_id=run_id, request=request, sources=[], groups=[],
                         scope='Search started. If interrupted, run a new search after the cooldown.')
     with database(store) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -55,6 +55,7 @@ def search_and_save(store, run_id, request, search=multi_search, *, authorizatio
             db.execute('INSERT OR REPLACE INTO source_limits VALUES(?,?)', (source, now+30))
         db.execute('INSERT INTO batches VALUES(?,?,?,?)', (batch.id, run_id, now, batch.model_dump_json()))
     result = search(run_id, request)
+    result.novelty_snapshot = batch.novelty_snapshot
     result.id = batch.id
     result.created_at = batch.created_at
     with database(store) as db:

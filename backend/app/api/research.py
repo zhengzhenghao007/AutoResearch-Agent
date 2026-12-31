@@ -3,6 +3,7 @@ from schemas.multi_source_search import SearchRequest as MetadataSearchRequest
 from services.search_history import search_and_save, search_history
 from schemas.research_investigation import InvestigationRequest
 from services.research_investigation import build_investigation
+from services.novelty_search import ExternalQuery, search_external, saved_external
 from services.novelty_review import Annotation as NoveltyAnnotation, Proposal, review as review_novelty, save_annotation, history as novelty_history
 """Local evidence workspace API. Existing /api/papers contracts stay intact."""
 from typing import Annotated
@@ -364,3 +365,12 @@ def save_novelty_note(run_id: str, request: NoveltyAnnotation, flow: Annotated[E
 @router.get('/runs/{run_id}/novelty-notes')
 def novelty_notes(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: {"items": novelty_history(flow.store, run_id)})
+
+@router.post('/runs/{run_id}/novelty-search')
+def search_prior_work(run_id: str, request: ExternalQuery, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: search_external(flow.store, run_id, request))
+
+
+@router.get('/runs/{run_id}/novelty-search')
+def prior_work_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {"items": saved_external(flow.store, run_id)})

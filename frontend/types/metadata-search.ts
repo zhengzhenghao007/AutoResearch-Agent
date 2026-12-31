@@ -4,3 +4,10 @@ export interface SearchBatch {id:string;run_id:string;created_at:string;request:
 
 export interface AcquisitionSelection {batch_id:string;source:SearchProvider;source_id:string}
 export interface AcquiredPaper {id:string;run_id:string;metadata:MetadataHit;status:'pending'|'downloaded'|'cached'|'unsupported'|'failed';error:string|null}
+
+export interface PriorWorkResult {
+ batch:SearchBatch;
+ outcomes:Partial<Record<SearchProvider,'unknown'|'empty'|'failed'|'metadata_only'>>;
+ stale:boolean;
+ novelty:'unverified';
+}

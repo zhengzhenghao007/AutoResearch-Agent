@@ -44,6 +44,7 @@ class SearchGroup(Contract):
     records: list[SearchHit]
 
 class SearchBatch(Contract):
+    novelty_snapshot: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     id: str = Field(default_factory=lambda: uuid4().hex)
     run_id: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
