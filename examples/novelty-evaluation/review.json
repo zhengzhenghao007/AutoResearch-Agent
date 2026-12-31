@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "snapshot": "7aba1af36cf22012940668f18fdfdfcb2520808d83cfd54568a1cbc4a15f11dd",
+  "reviewer": null,
+  "sources": {
+    "80d2a6482a415d424e8cc77f4bcac0da0a4e45413cf77c2d60f00e858e0d5a15": {
+      "title": "Conformal Prediction with Missing Values",
+      "uri": "upload:Conformal Prediction with Missing Values"
+    },
+    "9f37139214aa91dc67b1cc622cfa53331a1edd04d379cf73aba7944b0546e533": {
+      "title": "Probabilistically robust conformal prediction",
+      "uri": "upload:Probabilistically robust conformal prediction"
+    },
+    "c1de719f04cef9e2edf5ed75d9cc61341db27deb97812678deaf985d36f3f91e": {
+      "title": "Epistemic Uncertainty in Conformal Scores: A Unified Approach",
+      "uri": "upload:Epistemic Uncertainty in Conformal Scores: A Unified Approach"
+    }
+  },
+  "cases": [
+    {
+      "id": "missing",
+      "proposal": {
+        "problem": "missing values",
+        "method": "conformal prediction",
+        "aliases": [],
+        "dataset": "",
+        "metric": "",
+        "conditions": ""
+      },
+      "relevant": {
+        "80d2a6482a415d424e8cc77f4bcac0da0a4e45413cf77c2d60f00e858e0d5a15": null,
+        "9f37139214aa91dc67b1cc622cfa53331a1edd04d379cf73aba7944b0546e533": null,
+        "c1de719f04cef9e2edf5ed75d9cc61341db27deb97812678deaf985d36f3f91e": null
+      }
+    },
+    {
+      "id": "robust",
+      "proposal": {
+        "problem": "",
+        "method": "robust CP",
+        "aliases": [
+          "probabilistically robust conformal prediction"
+        ],
+        "dataset": "",
+        "metric": "",
+        "conditions": ""
+      },
+      "relevant": {
+        "80d2a6482a415d424e8cc77f4bcac0da0a4e45413cf77c2d60f00e858e0d5a15": null,
+        "9f37139214aa91dc67b1cc622cfa53331a1edd04d379cf73aba7944b0546e533": null,
+        "c1de719f04cef9e2edf5ed75d9cc61341db27deb97812678deaf985d36f3f91e": null
+      }
+    },
+    {
+      "id": "uncertainty",
+      "proposal": {
+        "problem": "epistemic uncertainty",
+        "method": "",
+        "aliases": [],
+        "dataset": "",
+        "metric": "conformal scores",
+        "conditions": ""
+      },
+      "relevant": {
+        "80d2a6482a415d424e8cc77f4bcac0da0a4e45413cf77c2d60f00e858e0d5a15": null,
+        "9f37139214aa91dc67b1cc622cfa53331a1edd04d379cf73aba7944b0546e533": null,
+        "c1de719f04cef9e2edf5ed75d9cc61341db27deb97812678deaf985d36f3f91e": null
+      }
+    }
+  ]
+}

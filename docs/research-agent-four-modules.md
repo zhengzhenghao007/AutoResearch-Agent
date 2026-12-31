@@ -205,3 +205,16 @@ Compare → Find similar work 中先搜索本地材料，再展开 External prio
 在 Compare → Find similar work 输入提案并搜索本地论文。Research gaps and next steps 按填写的维度列出匹配数、人工判断和下一步建议。点击论文标题与页码回查原文。保存新判断后，旧摘要和下载入口会隐藏，点击 Refresh research gaps 重新计算。Download gap report (JSON) 导出本次提案、来源快照、检索范围、引文、人工理由与建议。
 
 当前规则仅使用本次展示的最多十篇本地候选。只有提案（含别名）、来源快照、维度、论文、引文编号与引文内容全部匹配的历史判断才参与汇总。不合并外部元数据。反例优先提示核对；重合与差异同时存在时提示处理分歧；单独的差异判断只产生待检验假设。未命中、材料不足、未审核均不构成原创性证据。判断条数不是独立评审人数。
+
+## P8 相似工作评测
+
+默认使用三篇论文和三个固定提案。运行 python -m evaluation.evaluate_novelty 检查本地排序。该语料不足十篇，且提案与论文标题高度相关，仅用于工程回归。不能据此估计真实检索能力或认定原创性。
+
+[空白盲审包](../examples/novelty-evaluation/review.json) 不显示排序。独立评审者应查看[来源材料](../examples/conformal-prediction/outputs/run.json)，逐题核对所有论文。只修改副本中的 reviewer 和 relevant。论文直接研究对应问题且方法或评价对象可比时标 true，仅主题相近或方法不适用时标 false，材料不足则保留 null。评审者身份为自报。正式验证建议准备超过十篇、未用于调参且含易混淆负例的同领域独立语料。先去重，再用同一份 ResearchRun JSON 生成和评估。
+
+```powershell
+python -m evaluation.evaluate_novelty --corpus run.json --prepare blind.json
+python -m evaluation.evaluate_novelty --corpus run.json --labels blind.json
+```
+
+逐题 Recall@10 为前十个结果命中的相关论文数除以全库相关论文数，missed 列出漏检 ID。尚有未标条目时不发布总分，零正例题单列并排除。汇总按有效提案等权平均。此处只评估本地检索，外部元数据和失败响应不计作人工相关性判断。
