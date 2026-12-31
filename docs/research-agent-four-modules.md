@@ -218,3 +218,18 @@ python -m evaluation.evaluate_novelty --corpus run.json --labels blind.json
 ```
 
 逐题 Recall@10 为前十个结果命中的相关论文数除以全库相关论文数，missed 列出漏检 ID。尚有未标条目时不发布总分，零正例题单列并排除。汇总按有效提案等权平均。此处只评估本地检索，外部元数据和失败响应不计作人工相关性判断。
+
+## P9 离线对照实验第一版
+
+在仓库根目录使用项目 Python 环境运行。首条命令返回 attempt_id，将其填入第二条命令。默认输出至 data/retrieval-experiments，每次创建独立子目录。可用 --output 指定其他根目录，复跑时使用同一路径。
+
+```powershell
+python -m services.experiment_runner --repeats 1
+python -m services.experiment_runner --replay <attempt_id>
+```
+
+固定模板 retrieval-pair-v1 使用三篇论文、五个题目，每题各取最多六段引文。baseline 按论文轮流抽取方法类引文，executor 按子问题查找。允许 1 至 5 轮，不接受外部命令。每次由独立子进程执行，默认超时 120 秒，完成后检查产物总量是否超过 32 MiB。此限制是验收检查，不是运行中磁盘配额。当前没有通用代码沙箱。
+
+manifest.json 包含运行 ID、父记录、环境与依赖版本、Git HEAD、工作区代码和输入摘要、逐题引文 ID、指标与差值。results.json 保留原始输出，results-human-review.json 供人工复核，worker.log 保存运行日志。输入变化返回 inputs_changed。复跑校验原始结果完整性，比较按题和轮次排序的选择、状态与指标，排除随机 ID 和耗时。reproduced 仅表示规范化结果一致。单题 incomplete 会保留，实验成功不表示全部题目有答案。
+
+lexical_delta 是子问题检索减去基线的关键词覆盖率。干扰词也可能命中，不能用来证明语义支持或科学准确性。未导入独立标签时人工评审状态为 pending。

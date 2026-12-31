@@ -30,3 +30,4 @@ deployment-users.json
 .test-tmp/
 .pytest_cache/
 .verification/
+data/retrieval-experiments/
