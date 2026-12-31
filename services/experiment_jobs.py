@@ -2,7 +2,7 @@
 from contextlib import closing, contextmanager
 import hashlib
 import json
-import re
+from typing import Annotated
 import sqlite3
 import threading
 import time
@@ -14,21 +14,45 @@ from schemas.experiment_run import ExperimentSpec
 from services import experiment_runner as runner
 
 
+Keyword = Annotated[str, Field(pattern=r"^[a-zA-Z]{1,64}$")]
+Prompt = Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class ProjectQuestion(Contract):
+    question: Prompt
+    subquestions: list[Prompt] = Field(default_factory=list, max_length=6)
+    keywords: list[Keyword] = Field(min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def distinct(self):
+        for values in (self.subquestions, self.keywords):
+            if len({v.casefold() for v in values}) != len(values):
+                raise ValueError("Use distinct subquestions and distinct scoring keywords.")
+        return self
+
+    def case(self, identity):
+        return dict(id=identity, question=self.question, subquestions=self.subquestions or [self.question],
+                    facets=[[term] for term in self.keywords])
+
+
 class Submission(Contract):
     parent: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     repeats: int = Field(default=1, ge=1, le=5, strict=True)
 
 
-    question: str | None = Field(default=None, min_length=1, max_length=2000)
-    keywords: list[str] = Field(default_factory=list, max_length=6)
+    questions: list[ProjectQuestion] | None = Field(default=None, min_length=1, max_length=5)
+    # Legacy single-question clients used keywords for retrieval too.
+    question: Prompt | None = None
+    keywords: list[Keyword] = Field(default_factory=list, max_length=6)
 
     @model_validator(mode="after")
     def check_question(self):
-        if bool(self.question) != bool(self.keywords) or (self.parent and self.question):
-            raise ValueError("Provide both question and keywords for a new project experiment.")
-        if any(not re.fullmatch("[a-zA-Z]{1,64}", term) for term in self.keywords) or len(
-                set(term.lower() for term in self.keywords)) != len(self.keywords):
+        if bool(self.question) != bool(self.keywords) or sum(map(bool, (self.parent, self.question, self.questions))) > 1:
+            raise ValueError("Choose a replay or one question format.")
+        if len(set(k.lower() for k in self.keywords)) != len(self.keywords):
             raise ValueError("Use distinct English keywords.")
+        if self.questions and len({q.question.casefold() for q in self.questions}) != len(self.questions):
+            raise ValueError("Use distinct research questions.")
         return self
 
 
@@ -68,19 +92,20 @@ class ExperimentJobs:
         with self.db() as db:
             self._recover(db)
             repeats = request.repeats
-            case = None
+            cases = [q.case(f"project_{i}") for i, q in enumerate(request.questions or [], 1)]
             if request.question:
-                case = dict(id="project", question=request.question, subquestions=request.keywords,
-                            facets=[[term] for term in request.keywords])
+                cases = [dict(id="project", question=request.question, subquestions=request.keywords,
+                            facets=[[term] for term in request.keywords])]
             if request.parent:
                 parent = db.execute("SELECT * FROM attempts WHERE project=? AND id=?",
                                     (self.run_id, request.parent)).fetchone()
                 if not parent or parent["status"] not in ("completed", "reproduced"):
                     raise ValueError("Select a successful attempt in this project.")
                 repeats = parent["repeats"]
-                case = json.loads(parent["result"]).get("case")
+                prior = json.loads(parent["result"])
+                cases = prior.get("cases") or ([prior["case"]] if prior.get("case") else [])
             project = None
-            if case:
+            if cases:
                 run = self.store.load(self.run_id)
                 papers = run.papers
                 ids = [e.id for p in papers for e in p.evidence]
@@ -88,11 +113,11 @@ class ExperimentJobs:
                     raise ValueError("Save evidence with unique IDs before starting.")
                 project = (ResearchRun(id=self.run_id, topic="Project snapshot", plan=[], papers=papers,
                                        review=run.review, generated_claims=run.generated_claims,
-                                       artifacts=run.artifacts), case)
+                                       artifacts=run.artifacts), cases)
             if db.execute("SELECT 1 FROM attempts WHERE status IN ('running','cancelling')").fetchone():
                 raise ValueError("Another experiment is running. Refresh before retrying.")
             db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,'running',?)",
-                       (identity, self.run_id, request.parent, repeats, time.time(), json.dumps(dict(case=case))))
+                       (identity, self.run_id, request.parent, repeats, time.time(), json.dumps(dict(cases=cases))))
         try:
             threading.Thread(target=self._run, args=(identity, request.parent, repeats, project), daemon=True).start()
         except RuntimeError:

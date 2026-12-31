@@ -98,3 +98,32 @@ def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
         Submission(question="test", keywords=["test", "Test"])
     with pytest.raises(ValueError):
         Submission(question="test", keywords=["two words"])
+
+
+def test_batch_separates_queries_from_scoring(tmp_path):
+    from services.experiment_runner import CORPUS
+    store = ResearchStore(tmp_path)
+    run = ResearchRun.model_validate_json(CORPUS.read_bytes())
+    store.save(run)
+    jobs = ExperimentJobs(store, run.id)
+    questions = [
+        dict(question="How are missing values handled?", subquestions=["missing data"], keywords=["imputation"]),
+        dict(question="What is robustness?", subquestions=["perturbations"], keywords=["coverage"]),
+    ]
+    for invalid in ([], questions * 3, questions[:1] * 2, [dict(questions[0], keywords=[])]):
+        with pytest.raises(ValueError):
+            Submission(questions=invalid)
+    with pytest.raises(ValueError):
+        Submission(questions=questions, parent="b"*32)
+    identity = jobs.start(Submission(questions=questions, repeats=2))
+    result = wait(jobs)
+    assert result["status"] == "completed"
+    assert [(p["case_id"],p["repeat"]) for p in result["pairs"]] == [
+        ("project_1",1), ("project_1",2), ("project_2",1), ("project_2",2)]
+    assert result["cases"][0]["facets"] == [["imputation"]]
+    packet = jobs.review(identity)
+    assert {tuple(i["subquestions"]) for i in packet["items"]} == {("missing data",), ("perturbations",)}
+    jobs.start(Submission(parent=identity))
+    replay = wait(jobs)
+    assert replay["status"] == "reproduced" and replay["cases"] == result["cases"]
+    assert jobs.review(replay["id"]) == packet

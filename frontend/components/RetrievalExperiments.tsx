@@ -13,12 +13,20 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
  const [version,refresh]=useState(0);
  const [repeats,setRepeats]=useState(1);
  const [project,setProject]=useState(false);
- const [question,setQuestion]=useState('');
- const [terms,setTerms]=useState('');
- const keywords=terms.split(',').map(term=>term.trim());
- const invalid=project && (!question.trim() || keywords.length>6 ||
-   keywords.some(k=>!/^[a-zA-Z]{1,64}$/.test(k)) ||
-   new Set(keywords.map(k=>k.toLowerCase())).size!==keywords.length);
+ const [drafts,setDrafts]=useState([{question:'',queries:'',terms:''}]);
+ function edit(index:number,patch:Partial<typeof drafts[number]>){
+   setDrafts(items=>items.map((item,i)=>i===index?{...item,...patch}:item));
+ }
+ const questions=drafts.map(d=>({
+   question:d.question.trim(),
+   subquestions:d.queries.split('\n').map(q=>q.trim()).filter(Boolean),
+   keywords:d.terms.split(',').map(term=>term.trim())
+ }));
+ const distinct=(items:string[])=>new Set(items.map(k=>k.toLowerCase())).size===items.length;
+ const invalid=project && (!distinct(questions.map(q=>q.question)) ||
+   questions.some(({question,subquestions,keywords})=>!question || keywords.length>6 ||
+     keywords.some(k=>!/^[a-zA-Z]{1,64}$/.test(k)) || !distinct(keywords) ||
+     subquestions.length>6 || subquestions.some(q=>q.length>2000) || !distinct(subquestions)));
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [loadError,setLoadError]=useState('');
@@ -66,23 +74,36 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
      <option value="project">Saved project evidence</option>
    </select></label>
    {project && <fieldset disabled={disabled}>
-     <legend>Freeze saved evidence for one comparison</legend>
-     <label>Research question <input value={question} maxLength={2000} onChange={e=>setQuestion(e.target.value)}/></label>
-     <label>Keywords <input value={terms} maxLength={400} placeholder="missing, imputation" onChange={e=>setTerms(e.target.value)}/></label>
-     <p>Enter 1–6 distinct English words separated by commas. Each word guides retrieval and counts as one coverage criterion.</p>
+     <legend>Compare up to five questions on one snapshot</legend>
+     <p>Use distinct questions. Enter up to six retrieval subquestions, one per line, or leave blank to search with the question itself. Only scoring uses the 1–6 distinct comma-separated English keywords.</p>
+     {drafts.map((draft,i)=><fieldset key={i}>
+       <legend>Question {i+1}</legend>
+       <label>Research question <input value={draft.question} maxLength={2000} onChange={e=>edit(i,{question:e.target.value})}/></label>
+       <label>Retrieval subquestions <textarea rows={2} value={draft.queries} onChange={e=>edit(i,{queries:e.target.value})}/></label>
+       <label>Scoring keywords <input value={draft.terms} maxLength={400} placeholder="missing, imputation" onChange={e=>edit(i,{terms:e.target.value})}/></label>
+       {drafts.length>1 && <button type="button" onClick={()=>setDrafts(items=>items.filter((_,j)=>j!==i))}>Remove question {i+1}</button>}
+     </fieldset>)}
+     <button type="button" disabled={drafts.length>=5} onClick={()=>setDrafts(items=>[...items,{question:'',queries:'',terms:''}])}>Add question</button>
    </fieldset>}
    <p>Keyword coverage does not establish scientific validity. Project papers and observations stay unchanged.</p>
    <div className="task-actions">
      <label>Repeats <select disabled={disabled} value={repeats} onChange={e=>setRepeats(Number(e.target.value))}>
        {[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}
      </select></label>
-     <button type="button" disabled={disabled || invalid} onClick={()=>submit(()=>researchApi.startRetrieval(runId,project?{repeats,question:question.trim(),keywords}:{repeats}))}>Start comparison</button>
+     <button type="button" disabled={disabled || invalid} onClick={()=>submit(()=>researchApi.startRetrieval(runId,project?{repeats,questions}:{repeats}))}>Start comparison</button>
      <button type="button" onClick={()=>refresh(v=>v+1)}>Refresh history</button>
    </div>
    {(error || loadError) && <p role="alert">{error || loadError}</p>}
    {rows.map(row=><article key={row.id}>
      <h4>{row.id.slice(0,8)} · {row.status}</h4>
-     <p>{row.case ? row.case.question+' · '+row.case.subquestions.join(', ') : 'Demo'} {row.corpus && ' · Corpus '+row.corpus.slice(0,12)}</p>
+     <p>{row.cases?.length ? 'Project evidence' : row.case ? row.case.question+' · '+row.case.subquestions.join(', ') : 'Demo'} {row.corpus && ' · Corpus '+row.corpus.slice(0,12)}</p>
+     {!!row.cases?.length && <details><summary>Questions and scoring criteria ({row.cases.length})</summary>
+       {row.cases.map(c=><section key={c.id}>
+         <strong>{c.id} · {c.question}</strong>
+         <p>Retrieval · {c.subquestions.join(' / ')}</p>
+         <p>Scoring · {c.facets.map(f=>f.join(' or ')).join(', ')}</p>
+       </section>)}
+     </details>}
      {row.status==='inputs_changed' && <p>Evidence, configuration, code or environment changed. Start a new comparison to establish a new baseline.</p>}
      {row.raw_sha256 && ['completed','reproduced'].includes(row.status) &&
        <button type="button" disabled={busy} onClick={()=>submit(()=>download(row.id))}>Download blind review</button>}

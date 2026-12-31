@@ -123,9 +123,9 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None, project
         except (OSError, subprocess.SubprocessError):
             record["git_head"] = None
         if project:
-            run, case = project
+            run, cases = project
             (folder / 'run.json').write_bytes(run.model_dump_json().encode())
-            sources = dict(license='unknown', license_url=None, cases=[case],
+            sources = dict(license='unknown', license_url=None, cases=cases,
                            papers=[p.document.source.id for p in run.papers])
             (folder / 'sources.json').write_bytes(json.dumps(sources).encode())
         binding = inputs(spec, folder) if project else inputs(spec)

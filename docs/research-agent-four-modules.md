@@ -244,7 +244,7 @@ lexical_delta 是子问题检索减去基线的关键词覆盖率。干扰词也
 
 ### P9 项目证据快照与 P6 盲审
 
-在 Retrieval experiments 选择 Saved project evidence，输入一道问题和 1 至 6 个互不重复的英文单词，以逗号分隔。每个单词同时用于检索和覆盖率评价，存在偏向检索策略的风险。该指标只用于诊断。
+在 Retrieval experiments 选择 Saved project evidence，用 Add question 在同一快照上比较 1 至 5 道不同问题。每题可输入最多 6 个检索子问题，每行一个，留空时检索主问题。Scoring keywords 接受 1 至 6 个不同的英文单词，以逗号分隔，仅用于覆盖率评价。历史中的 Questions and scoring criteria 记录各题编号、实际检索内容和评分条件。该指标只用于诊断。旧版单题 API 仍将关键词兼作检索输入。
 
 提交时冻结已保存的论文页文、证据、审核状态及校验所需的派生内容。快照随实验保存在本地，包含论文文本。复跑沿用题目和关键词，重新读取项目核对输入。发现变化后保留旧记录并提示 inputs_changed，需新建实验。
 

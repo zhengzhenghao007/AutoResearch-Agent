@@ -91,8 +91,9 @@ def evaluate(root: Path, repeats=3, work_dir=None, snapshot=None):
     sources = json.loads(sources_path.read_text(encoding='utf-8'))
     if snapshot:
         cases = sources['cases']
-        if len(cases) != 1 or cases[0]['id'] != 'project':
-            raise ValueError('Expected one project question')
+        ids = [case['id'] for case in cases]
+        if not 1 <= len(ids) <= 5 or (ids != ['project'] and ids != [f'project_{i+1}' for i in range(len(ids))]):
+            raise ValueError('Invalid project question IDs')
     registry = {e.id: e.model_dump() for p in run.papers for e in p.evidence}
     trials = []
     with tempfile.TemporaryDirectory(dir=work_dir) as scratch:
