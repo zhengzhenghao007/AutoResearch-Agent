@@ -326,12 +326,39 @@ def test_mismatch_evidence_uses_frozen_pages(tmp_path, monkeypatch):
     assert all("uri" not in e for e in changes)
     with pytest.raises(ValueError):
         ExperimentJobs(store, "b"*32).evidence_diff(replay)
+    from evaluation.verify_evidence_diff import verify
+    exported = tmp_path / "diff.json"
+    exported.write_text(json.dumps(report), encoding="utf8")
+    assert verify(exported, jobs.base)["status"] == "verified"
+    import subprocess
+    import sys
+    command = [sys.executable, "-m", "evaluation.verify_evidence_diff", str(exported), "--root", str(jobs.base)]
+    checked = subprocess.run(command, capture_output=True, check=True, timeout=30)
+    assert json.loads(checked.stdout)["evidence_changes"] == len(changes)
+    original_bytes = exported.read_bytes()
+    report["evidence"][0]["quote"] += " altered"
+    exported.write_text(json.dumps(report), encoding="utf8")
+    assert "diff.json: evidence mismatch" in verify(exported, jobs.base)["errors"]
+    exported.write_bytes(original_bytes)
+    checked = subprocess.run(command + ["--corpus", str(tmp_path / "missing.json")],
+                             capture_output=True, timeout=30)
+    assert checked.returncode == 1 and "corpus: missing" in json.loads(checked.stdout)["errors"]
     replay_path = jobs.base / replay / "results.json"
     raw = replay_path.read_bytes()
     replay_path.write_bytes(b"{}")
     with pytest.raises(ValueError, match="integrity"):
         jobs.evidence_diff(replay)
+    problems = verify(exported, jobs.base)
+    assert problems["status"] == "invalid"
+    assert any(replay + "/results.json" in e for e in problems["errors"])
     replay_path.write_bytes(raw)
     (jobs.base / original / "run.json").write_bytes(b"{}")
     with pytest.raises(ValueError, match="snapshot"):
         jobs.evidence_diff(replay)
+
+    (jobs.base / replay / "manifest.json").unlink()
+    (jobs.base / original / "results.json").unlink()
+    problems = verify(exported, jobs.base)
+    assert any(original + "/run.json" in e for e in problems["errors"])
+    assert replay + "/manifest.json: missing" in problems["errors"]
+    assert original + "/results.json: missing" in problems["errors"]

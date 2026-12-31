@@ -305,3 +305,15 @@ Retrieval experiments 首次加载最近 50 条记录。Experiment status 按状
 筛选 mismatch，点击 Inspect evidence changes。服务端限定同一项目的成功原实验与其复跑记录，校验原实验语料及两份结果文件摘要，重新验证证据绑定和指标。项目实验读取原始 run.json，示范实验使用摘要一致的示范语料。若快照或结果不可用，停止生成报告。
 
 报告按题目、轮次和检索方法列出证据新增、移除及排名变化。排名从 1 开始，重复编号按出现次序匹配。Saved page context 展示引文在保存页文首次出现处前后各最多 160 个字符。未重新核验原 PDF。Download evidence diff (JSON) 包含两次运行编号、结果与语料摘要、题目、指标差异、引文和上下文，分享前请核对原文使用权限。
+
+### P9 离线核验复跑差异
+
+从 mismatch 记录下载差异 JSON。在仓库根目录使用安装了项目依赖的 Python 运行下列命令。将 diff.json 替换为实际文件名，将 --root 指向包含两次运行编号子目录的文件夹。多用户部署需选择对应项目所在的存储目录。
+
+```powershell
+python -m evaluation.verify_evidence_diff diff.json --root data/research_runs/retrieval-experiments
+```
+
+核验需要两份 manifest.json、两份 results.json 及原实验的 run.json。示范实验默认读取仓库中的示范语料；若语料单独归档，可通过 --corpus 指定保存的 run.json。每个文件上限 32 MiB。工具只读本地文件，不使用数据库，不启动实验。运行清单包含环境信息，语料含论文页文，分享前需检查权限。
+
+核验检查运行编号、父子关系、输入一致性、原始结果与语料摘要，再从快照重算引文绑定、指标、排名及上下文，逐项比对导出的差异。JSON 中 verified 对应退出码 0，invalid 对应 1，命令行参数错误对应 2。errors 列出文件及异常类型，diff.json 代表命令行指定的报告。缺少基础文件时，相关内容核验会跳过。该核验无法识别全套材料被同时替换，也不认证原始 PDF、科研结论或报告作者。
