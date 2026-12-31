@@ -71,3 +71,12 @@ def task_decision(run_id: str, task_id: str, flow: Flow):
 @router.post('/{task_id}/supplement')
 def task_supplement(run_id: str, task_id: str, request: SupplementRequest, flow: Flow):
     return invoke(lambda: supplement(flow.store, run_id, task_id, request))
+
+@router.get('/{task_id}/replan-preview')
+def replan_preview(run_id: str, task_id: str, flow: Flow):
+    return invoke(lambda: ResearchTaskExecutor(flow.store).preview_replan(run_id, task_id))
+
+
+@router.post('/{task_id}/replan/{token}', response_model=ResearchTask)
+def apply_replan(run_id: str, task_id: str, token: str, flow: Flow):
+    return invoke(lambda: ResearchTaskExecutor(flow.store).apply_replan(run_id, task_id, token))

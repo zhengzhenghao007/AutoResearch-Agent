@@ -93,3 +93,38 @@ def test_replan_shares_real_quotation_allowance_across_modes(tmp_path):
     assert resumed.usage.evidence == 1
     assert resumed.total_usage.evidence == 2
     assert 'Evidence items: 2 / 2' in render_task_report(build_task_report(resumed, run))
+
+
+def test_replan_after_import_and_replay(tmp_path):
+    import pytest
+    store, run = setup(tmp_path)
+    store.save(ResearchRun(id=run.id, topic=run.topic, plan=[]))
+    ex = ResearchTaskExecutor(store)
+    old = finish(store, run, ex.create(run.id, ResearchTaskCreate(
+        question='coverage', subquestions=['coverage', 'xyznonexistent'])))
+    assert not ex.preview_replan(run.id, old.id).questions
+    store.save(run)
+    preview = ex.preview_replan(run.id, old.id)
+    assert preview.questions == ['coverage']
+    assert preview.unresolved == ['xyznonexistent']
+    child = ex.apply_replan(run.id, old.id, preview.token)
+    assert child.parent_task_id == old.id and child.total_usage == old.total_usage
+    assert ex.apply_replan(run.id, old.id, preview.token).id == child.id
+    assert len(ex.list(run.id)) == 2
+    checked = finish(store, run, child)
+    assert checked.steps[-1].result.evidence_ids
+    assert checked.total_usage.steps == old.usage.steps + 2
+    store.save(ResearchRun(id=run.id, topic=run.topic, plan=[]))
+    with pytest.raises(ValueError, match='changed'):
+        ex.apply_replan(run.id, old.id, preview.token)
+
+
+def test_unrelated_import_keeps_gap(tmp_path):
+    store, run = setup(tmp_path)
+    store.save(ResearchRun(id=run.id, topic=run.topic, plan=[]))
+    ex = ResearchTaskExecutor(store)
+    old = finish(store, run, ex.create(run.id, ResearchTaskCreate(question='xyznonexistent')))
+    store.save(run)
+    preview = ex.preview_replan(run.id, old.id)
+    assert not preview.questions and preview.unresolved == ['xyznonexistent']
+    assert len(ex.list(run.id)) == 1

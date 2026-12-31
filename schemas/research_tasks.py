@@ -84,3 +84,10 @@ class ResearchTask(Contract):
         return TaskUsage(steps=self.usage.steps + self.other_usage.steps,
                          seconds=self.usage.seconds + self.other_usage.seconds,
                          evidence=self.usage.evidence + self.other_usage.evidence)
+
+class ReplanPreview(Contract):
+    token: str
+    source_sha256: str
+    questions: list[str]
+    unresolved: list[str]
+    reason: str

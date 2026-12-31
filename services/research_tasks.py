@@ -108,7 +108,53 @@ class ResearchTaskExecutor:
     def _save(self, db, task):
         db.execute('UPDATE tasks SET data=? WHERE id=?', (task.model_dump_json(), task.id))
 
-    def create(self, run_id, request: ResearchTaskCreate):
+    def preview_replan(self, run_id, task_id):
+        from schemas.research_tasks import ReplanPreview
+        parent = self.snapshot(run_id, task_id)
+        run = self.store.load(run_id)
+        binding = source_hash(run)
+        questions, unresolved = [], []
+        changed = task_source_hash(run, parent.mode) != parent.source_sha256
+        reason = "Sources unchanged. No new plan needed."
+        if changed:
+            probe = parent.model_copy(deep=True)
+            # Preview ranks candidates only. Execution rechecks every quote under shared limits.
+            probe.usage.evidence = probe.other_usage.evidence = 0
+            probe.budget.max_evidence = 3
+            deadline = self.clock() + 5
+            for check in probe.steps:
+                if check.tool != 'inspect_sources':
+                    continue
+                old = check.result
+                if old and old.evidence_ids and not old.gaps:
+                    continue
+                question = next(q.question for q in probe.subquestions if q.id == check.question_id)
+                retrieval = next(s for s in probe.steps if s.id == check.depends_on[0])
+                try:
+                    retrieval.result = self._retrieve(run, probe, retrieval, deadline)
+                    found = self._inspect(run, probe, check, deadline)
+                except TimeoutError as exc:
+                    raise ValueError("Preview exceeded five seconds. Narrow the research question.") from exc
+                added = set(found.evidence_ids) - set(old.evidence_ids if old else [])
+                (questions if added else unresolved).append(question)
+            reason = ("New matching quotations found. Recheck these questions in a linked evidence plan."
+                      if questions else "No new matching quotations for unresolved questions.")
+        token = _hash([parent.id, parent.source_sha256, task_source_hash(run, parent.mode), questions, unresolved])
+        return ReplanPreview(token=token, source_sha256=binding, questions=questions,
+                             unresolved=unresolved, reason=reason)
+
+    def apply_replan(self, run_id, task_id, token):
+        preview = self.preview_replan(run_id, task_id)
+        if preview.token != token:
+            raise ValueError("Sources or gaps changed. Preview again.")
+        if not preview.questions:
+            raise ValueError("No new evidence candidates.")
+        parent = self.snapshot(run_id, task_id)
+        request = ResearchTaskCreate(question=parent.question, parent_task_id=task_id,
+                                     subquestions=preview.questions, budget=parent.budget)
+        return self.create(run_id, request, preview=preview)
+
+    def create(self, run_id, request: ResearchTaskCreate, *, preview=None):
         request = ResearchTaskCreate.model_validate(request)
         run = self.store.load(run_id)
         questions = _plan(request) if request.mode == 'evidence' else [request.question]
@@ -139,6 +185,15 @@ class ResearchTaskExecutor:
         if request.parent_task_id:
             self._event(task, 'replanned', f'New plan from {request.parent_task_id}; previous checkpoints retained, family budget shared.')
         with self._db() as db:
+            if preview:
+                if binding != preview.source_sha256 or source_hash(self.store.load(run_id)) != binding:
+                    raise ValueError("Sources changed. Preview again.")
+                db.execute("CREATE TABLE IF NOT EXISTS replans(token TEXT PRIMARY KEY, task_id TEXT NOT NULL)")
+                prior = db.execute("SELECT task_id FROM replans WHERE token=?", (preview.token,)).fetchone()
+                if prior:
+                    return self._read(db, run_id, prior[0])[0]
+                db.execute("INSERT INTO replans VALUES(?,?)", (preview.token, task.id))
+                self._event(task, 'gap_replan', preview.reason)
             if db.execute('SELECT count(*) FROM tasks WHERE run_id=?', (run_id,)).fetchone()[0] >= 20:
                 raise ValueError('Research task limit reached (20 per run)')
             family(db, task)

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import ResearchTasks from '@/components/ResearchTasks';
 import {researchApi} from '@/lib/research-api';
 import type {ResearchTask} from '@/types/research-tasks';
-vi.mock('@/lib/research-api',()=>({researchApi:{researchTasks:vi.fn(),taskDecision:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{researchTasks:vi.fn(),taskDecision:vi.fn(),previewReplan:vi.fn(),applyReplan:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
 const task:ResearchTask={id:'a'.repeat(32),run_id:'b'.repeat(32),question:'How do missing inputs affect coverage?',source_sha256:'hash',created_at:'2026-10-28',updated_at:'2026-10-28',status:'ready',stop_reason:null,budget:{max_steps:20,max_seconds:60,max_evidence:30},usage:{steps:0,seconds:0,evidence:0,input_tokens:0,output_tokens:0,cost_usd:0},subquestions:[{id:'q1',question:'What fails with missing inputs?',requirements:['Find source quotations']}],steps:[{id:'s1',question_id:'q1',title:'Inspect source evidence',tool:'retrieve',depends_on:[],status:'pending',attempts:0,input_sha256:'hash',result:null}],events:[]};
 beforeEach(()=>{vi.resetAllMocks();vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[task]});vi.mocked(researchApi.researchTask).mockResolvedValue(task);});
 
@@ -143,4 +143,15 @@ test('shows shared plan limits and pause reason',async()=>{
  render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
  expect(await screen.findByText('4 / 20 attempts')).toBeInTheDocument();
  expect(screen.getByText(/Guidance paused/)).toBeInTheDocument();
+});
+
+test('previews changed sources before creating a linked plan',async()=>{
+ vi.mocked(researchApi.previewReplan).mockResolvedValue({token:'token',questions:['New match'],unresolved:['Still missing'],reason:'Check sources'});
+ vi.mocked(researchApi.applyReplan).mockResolvedValue({...task,id:'child',parent_task_id:task.id});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await userEvent.click(await screen.findByText('Preview updated evidence plan'));
+ expect(await screen.findByText('Still missing')).toBeInTheDocument();
+ expect(researchApi.applyReplan).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByText('Create linked evidence plan'));
+ expect(researchApi.applyReplan).toHaveBeenCalledWith(task.run_id,task.id,'token');
 });

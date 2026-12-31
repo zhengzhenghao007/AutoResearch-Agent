@@ -171,3 +171,9 @@ python -m evaluation.research_quality score examples/research-execution/results.
 每个库最多返回 5 条，原计划与所有派生计划共享 4 次数据库调用。一次选择两个库消耗两次。已发起的失败请求计入限额，冷却期拒绝的请求不扣额度。相同计划族、来源快照、检索词、数据库集合和条数上限复用已保存批次。进程中断而结果未知时不自动重发，先检查历史。请求预留和查询历史存放在同一 metadata_searches.sqlite3 事务中。
 
 候选按 DOI 分组，保留原始记录。进入 Library → Search across literature databases → Load saved searches 核查题名、作者和来源。支持的 arXiv PDF 可经用户勾选下载、导入。元数据不会直接充当证据。来源变化后需重新规划并核验引文。
+
+## P7 更新证据计划
+
+导入论文后，在 Research execution 选择原任务，点击 Preview updated evidence plan。系统对未核验或仍有缺口的子问题使用本地词项匹配，每题检查排名前三条引文的来源、页码和原文。这个预览不扣执行额度，不代表语义支持。此前已完整覆盖的问题不在本次扫描范围。
+
+有新匹配时可点击 Create linked evidence plan。新任务仅复查匹配到的子问题，采用证据模式，保留父任务并共享预算。创建后需另行执行。没有新匹配的问题仍在原任务预览中。确认前会重新检查快照，重复提交同一有效预览会返回原子计划。

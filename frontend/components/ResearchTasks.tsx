@@ -15,6 +15,7 @@ export default function ResearchTasks(props:Props){return <TaskPanel key={props.
 function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
  const [items,setItems]=useState<ResearchTask[]>([]),[task,setTask]=useState<ResearchTask|null>(null);
  const [question,setQuestion]=useState(topic),[questions,setQuestions]=useState('');
+ const [preview,setPreview]=useState<Awaited<ReturnType<typeof researchApi.previewReplan>>|null>(null);
  const [advice,setAdvice]=useState<TaskDecision|null>(null);
  const [mode,setMode]=useState<'evidence'|'research'>('evidence');
  const [budget,setBudget]=useState<TaskBudget>(defaults);
@@ -23,7 +24,7 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
  function accept(value:ResearchTask){
   if(value.run_id!==runId)throw new Error('Task belongs to another research record.');
   if(!active.current)return;
-  setAdvice(null);setTask(value);setBudget(value.budget);setItems(values=>[value,...values.filter(t=>t.id!==value.id)]);
+  setPreview(null);setAdvice(null);setTask(value);setBudget(value.budget);setItems(values=>[value,...values.filter(t=>t.id!==value.id)]);
  }
  useEffect(()=>{
   active.current=true;
@@ -47,6 +48,15 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
   lock.current=true;setBusy(true);
   try{const value=await researchApi.researchTasks(runId);if(active.current){if(value.items.some(t=>t.run_id!==runId))throw new Error('Task history does not match this record.');setItems(value.items);if(value.items[0])accept(value.items[0]);setError('');setUncertain(false);}}
   catch(e){if(active.current)setError(errorText(e));}
+  finally{lock.current=false;if(active.current)setBusy(false);}
+ }
+ async function showPreview(){
+  if(!task||lock.current)return;
+  lock.current=true;setBusy(true);setError("");setPreview(null);
+  try{
+   const result=await researchApi.previewReplan(runId,task.id);
+   if(active.current)setPreview(result);
+  }catch(e){if(active.current)setError(errorText(e));}
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  async function guide(follow:boolean){
@@ -154,6 +164,14 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
     <p>Remaining: {advice.remaining_steps} steps · {advice.remaining_seconds.toFixed(2)}s · {advice.remaining_evidence} quotations</p>
     {advice.queries.length>0&&<><p>Suggested searches · offline until approved</p><ul>{advice.queries.map(q=><GapSearch key={q} query={q} runId={runId} taskId={task.id} snapshot={task.source_sha256} disabled={locked}/>)}</ul></>}
     {advice.gaps.length>0&&<details><summary>Evidence gaps ({advice.gaps.length})</summary>{advice.gaps.map(g=><p key={g}>{g}</p>)}</details>}
+   </aside>}
+   <button type="button" disabled={busy||uncertain} onClick={()=>void showPreview()}>Preview updated evidence plan</button>
+   {preview&&<aside className="research-notice">
+    <p>{preview.reason}</p>
+    {preview.questions.length>0&&<><h4>Questions to recheck</h4><ul>{preview.questions.map(q=><li key={q}>{q}</li>)}</ul>
+     <p>Uses the shared budget. Creating the plan does not run it.</p>
+     <button type="button" disabled={locked} onClick={()=>void action(()=>researchApi.applyReplan(runId,task.id,preview.token))}>Create linked evidence plan</button></>}
+    {preview.unresolved.length>0&&<><h4>Still missing evidence</h4><ul>{preview.unresolved.map(q=><li key={q}>{q}</li>)}</ul></>}
    </aside>}
    {task.stop_reason&&<p className="research-notice">{task.stop_reason}</p>}
    <button disabled={locked||!question.trim()||!validBudget||items.length>=20} onClick={()=>void action(()=>researchApi.createResearchTask(runId,{question:question.trim(),subquestions,budget,mode,parent_task_id:task.id}))}>Replan with current question</button>
