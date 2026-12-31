@@ -1,5 +1,6 @@
 'use client';
 
+import ReportArchive from './ReportArchive';
 import ExperimentComparison from './ExperimentComparison';
 import ExperimentReviews from './ExperimentReviews';
 import {useEffect,useState} from 'react';
@@ -96,6 +97,7 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
      <button type="button" onClick={()=>refresh(v=>v+1)}>Refresh history</button>
    </div>
    {(error || loadError) && <p role="alert">{error || loadError}</p>}
+   <ReportArchive key={runId} runId={runId}/>
    <ExperimentComparison readOnly={readOnly} runId={runId} attempts={rows}/>
    {rows.map(row=><article key={row.id}>
      <h4>{row.id.slice(0,8)} · {row.status}</h4>

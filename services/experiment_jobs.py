@@ -84,6 +84,8 @@ class ExperimentJobs:
                 fingerprint TEXT NOT NULL, report TEXT NOT NULL,
                 UNIQUE(project, baseline, candidate, fingerprint))""")
 
+            db.execute("CREATE INDEX IF NOT EXISTS reports_by_project ON comparison_history(project)")
+
     @contextmanager
     def db(self):
         with closing(sqlite3.connect(self.base / "jobs.sqlite3", timeout=10)) as db, db:
@@ -214,6 +216,58 @@ class ExperimentJobs:
                 WHERE project=? AND baseline=? AND candidate=? ORDER BY rowid DESC""",
                 (self.run_id, baseline, candidate))
             return [json.loads(row["report"]) for row in rows]
+
+    def report_index(self, before=None, limit=10):
+        # Keyset pagination keeps older pages stable when a new report arrives.
+        with self.db() as db:
+            rows = db.execute("""SELECT h.rowid AS cursor, h.report,
+                       json_extract(r.summary, '$.merge') AS metadata
+                FROM comparison_history h
+                LEFT JOIN experiment_reviews r ON r.project=h.project
+                  AND r.attempt='pool-' || h.baseline || '-' || h.candidate
+                  AND r.id=json_extract(h.report, '$.revision')
+                WHERE h.project=? AND h.rowid < ?
+                ORDER BY h.rowid DESC LIMIT ?""",
+                (self.run_id, before if before is not None else 2**63-1, limit+1)).fetchall()
+        return dict(items=[dict(report=json.loads(row["report"]),
+                                merge=json.loads(row["metadata"]) if row["metadata"] else None)
+                           for row in rows[:limit]],
+                    next_cursor=rows[limit-1]["cursor"] if len(rows)>limit else None)
+
+    def review_decisions(self, identity, revision):
+        from evaluation.research_quality import digest
+        with self.db() as db:
+            def read(version):
+                row = db.execute("""SELECT packet,summary,fingerprint FROM experiment_reviews
+                    WHERE project=? AND attempt=? AND id=?""", (self.run_id, identity, version)).fetchone()
+                if not row:
+                    raise ValueError("Review version not found.")
+                packet = json.loads(row["packet"])
+                merge = json.loads(row["summary"]).get("merge")
+                if digest([merge, packet] if merge else packet) != row["fingerprint"]:
+                    raise ValueError("Review integrity check failed.")
+                return packet["items"], merge
+
+            final, merge = read(revision)
+            if not merge:
+                raise ValueError("Select a merged review.")
+            first, _ = read(merge["first"])
+            second, _ = read(merge["second"])
+
+        def vote(item):
+            return {key:item[key] for key in ("reviewer", "verdict", "reason")}
+
+        decisions = []
+        for a, b, item in zip(first, second, final, strict=True):
+            if not a["uid"] == b["uid"] == item["uid"]:
+                raise ValueError("Review item mismatch.")
+            if a["verdict"] and b["verdict"] and a["verdict"] != b["verdict"]:
+                decisions.append(dict(uid=item["uid"], question=item["question"], quote=item["quote"],
+                                      source_id=item["source_id"], page=item["page"],
+                                      first=vote(a), second=vote(b), decision=vote(item)))
+        if len(decisions) != merge["resolved"]:
+            raise ValueError("Resolution count mismatch.")
+        return decisions
 
     def _reconcile(self, identity, first, second, decision=None):
         from evaluation.quality_review import reconcile

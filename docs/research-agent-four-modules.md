@@ -279,3 +279,9 @@ lexical_delta 是子问题检索减去基线的关键词覆盖率。干扰词也
 在 Compare experiment quality 选定参考和候选实验后，从 Shared pool reviews 导入已填写的共同审核包。导入会在本地保存审核人、理由、引文及评分明细。空白包由原始实验重新生成。选择两个原始审核版本可比较分歧。裁定时在 Reading & Evidence 使用同一对实验的空白共同包和分歧清单，完成后按原顺序导入裁定文件。逐条姓名检查不能认证审核人身份。
 
 选择审核版本，设置允许下降的百分点，点击 Score and save comparison。服务端重新核验两份实验结果与审核包，保存有方向的实验编号、审核版本、快照、阈值与结果。重复保存相同结果复用已有报告。Saved comparisons 可查看和下载当前方向的报告，反向比较独立保存。单份审核也可计分，不能据此推断已完成双人审核。当前界面只能选择最近 50 条实验记录中的成功实验。
+
+### P9 项目报告索引
+
+在 Data & Figures → Retrieval experiments 展开 Project comparison reports。报告按保存时间从新到旧排列，每次加载 10 条。Load older reports 继续向前翻页，Refresh reports 回到最新一页。报告索引不受最近 50 条实验记录限制。
+
+Imported review 表示直接导入，无法推断实际审核人数。Merged review 表示在项目内合并的版本。可下载报告及其对应的审核包，合并记录另可下载双方原始版本。若有已裁定分歧，点击 View adjudications 查看引文、页码、两方判断和裁定理由。服务端读取时核验三份审核包的摘要、条目对应关系和裁定数量。下载及查看时注意审核人姓名与理由的保密要求。

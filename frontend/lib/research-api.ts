@@ -1,4 +1,4 @@
-import type {RetrievalAttempt,ProjectQuestion,ExperimentReview,ReviewComparison,AttemptComparison,SavedComparison} from '@/types/retrieval-experiment';
+import type {RetrievalAttempt,ProjectQuestion,ExperimentReview,ReviewComparison,AttemptComparison,SavedComparison,ArchivedReport,ReviewDecision} from '@/types/retrieval-experiment';
 import type {AcquiredPaper,AcquisitionSelection} from '@/types/metadata-search';
 import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
@@ -84,6 +84,8 @@ export const researchApi = {
  searchPriorWork:(id:string,snapshot:string,query:string,sources:SearchProvider[])=>request<PriorWorkResult>(`/runs/${encodeURIComponent(id)}/novelty-search`,json({snapshot,query,sources,approved:true})),
  priorWorkHistory:(id:string)=>request<{items:PriorWorkResult[]}>(`/runs/${encodeURIComponent(id)}/novelty-search`,{cache:"no-store"}),
  retrievalHistory:(id:string)=>request<{items:RetrievalAttempt[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,{cache:'no-store'}),
+ reportIndex:(id:string,before?:number)=>request<{items:ArchivedReport[];next_cursor:number|null}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/reports${before?'?before='+before:''}`,{cache:'no-store'}),
+ reviewDecisions:(id:string,attempt:string,revision:string)=>request<{items:ReviewDecision[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews/${encodeURIComponent(revision)}/decisions`,{cache:'no-store'}),
  comparisonHistory:(id:string,baseline:string,candidate:string)=>request<{items:SavedComparison[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(baseline)}/compare/${encodeURIComponent(candidate)}/history`,{cache:'no-store'}),
  saveComparison:(id:string,baseline:string,candidate:string,revision:string,drop:number)=>request<SavedComparison>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(baseline)}/compare/${encodeURIComponent(candidate)}/history/${encodeURIComponent(revision)}?allowed_drop=${drop}`,json({})),
  comparisonPool:(id:string,baseline:string,candidate:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(baseline)}/compare/${encodeURIComponent(candidate)}`,{cache:'no-store'},true),

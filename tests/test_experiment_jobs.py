@@ -71,6 +71,9 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     assert client.get(pair).status_code == 400
     assert client.post(pair, json={}).status_code == 400
     comparison = f"{url}/{identity}/compare/other"
+    assert client.get(url + "/reports").json() == {"items": [], "next_cursor": None}
+    assert client.get(url + "/reports?before=-1").status_code == 422
+    assert client.get(reviews + "/missing/decisions").status_code == 400
     assert client.get(comparison).status_code == 400
     assert client.get(comparison + "/history").json() == {"items": []}
     assert client.post(comparison + "/history/missing?allowed_drop=2").status_code == 422
@@ -174,6 +177,26 @@ def test_batch_separates_queries_from_scoring(tmp_path):
     reopened = ExperimentJobs(store, run.id)
     assert [r["allowed_drop"] for r in reopened.comparisons(identity, candidate)] == [0, .05]
     assert reopened.comparisons(candidate, identity) == []
+    with reopened.db() as db:
+        db.executemany("INSERT INTO attempts VALUES(?,?,NULL,1,0,'failed','{}')",
+                       [(f"{i:032x}", run.id) for i in range(51)])
+    assert identity not in {row["id"] for row in reopened.list()}
+    page = reopened.report_index(limit=1)
+    assert page["items"][0]["merge"]["first"] == first
+    assert "reviewer" not in str(page)
+    single = reopened.save_comparison(identity, candidate, first, 0)
+    older = reopened.report_index(before=page["next_cursor"], limit=1)
+    assert older["items"][0]["report"] == saved and older["next_cursor"] is None
+    assert reopened.report_index()["items"][0] == {"report": single, "merge": None}
+    decisions = reopened.review_decisions(scope, merged)
+    assert len(decisions) == 1 and decisions[0]["decision"]["reviewer"] == "judge"
+    assert decisions[0]["second"]["verdict"] == "partial"
+    stranger = "c"*32
+    store.save(ResearchRun(id=stranger, topic="other", plan=[]))
+    isolated = ExperimentJobs(store, stranger)
+    assert isolated.report_index()["items"] == []
+    with pytest.raises(ValueError):
+        isolated.review_decisions(scope, merged)
     assert reopened.saved_review(scope, merged) == dict(packet, items=[decision["items"][0], *packet["items"][1:]])
     with pytest.raises(ValueError):
         jobs.save_comparison(candidate, identity, merged, 0)

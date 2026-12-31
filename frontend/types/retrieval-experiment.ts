@@ -29,3 +29,10 @@ export type AttemptComparison =
 export type SavedComparison = AttemptComparison & {
  id:string;created:number;revision:string;baseline:string;candidate:string;allowed_drop:number;
 };
+
+export type ArchivedReport={report:SavedComparison;merge:ExperimentReview['merge']|null};
+type ReviewVote={reviewer:string;verdict:string;reason:string};
+export type ReviewDecision={
+ uid:string;question:string;source_id:string;page:number;quote:string;
+ first:ReviewVote;second:ReviewVote;decision:ReviewVote;
+};

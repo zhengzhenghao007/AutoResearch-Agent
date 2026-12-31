@@ -454,3 +454,15 @@ def save_comparison(run_id: str, baseline: str, candidate: str, revision: str,
                     allowed_drop: Annotated[float, Query(ge=0, le=1)] = 0):
     return invoke(lambda: ExperimentJobs(flow.store, run_id).save_comparison(
         baseline, candidate, revision, allowed_drop))
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/reports')
+def project_comparison_reports(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)],
+                               before: Annotated[int | None, Query(gt=0, le=2**63-1)] = None):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).report_index(before))
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/reviews/{revision}/decisions')
+def review_decisions(run_id: str, attempt_id: str, revision: str,
+                     flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).review_decisions(attempt_id, revision)})
