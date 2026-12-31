@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from evaluation.evaluate_research_tasks import CASES, measure_selection, text_sha256
 from schemas.experiment_run import ExperimentSpec
+from services.experiment_diagnostics import input_changes, output_changes
 from schemas.research import ResearchRun
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +133,7 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None, project
         record["inputs"] = binding
         if previous and binding != previous["inputs"]:
             record["status"] = "inputs_changed"
+            record["diagnostics"] = input_changes(previous["inputs"], binding)
         else:
             if cancelled is None:
                 _worker(folder, spec)
@@ -147,6 +149,8 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None, project
             status = "completed"
             if previous:
                 status = "reproduced" if previous["output_hash"] == output else "mismatch"
+                if status == "mismatch":
+                    record["diagnostics"] = output_changes(previous["pairs"], pairs)
             record.update(status=status, pairs=pairs, output_hash=output,
                           raw_sha256=hashlib.sha256(raw).hexdigest())
     except CancelledError:

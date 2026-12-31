@@ -75,3 +75,21 @@ it('opens both original runs from the report in the saved direction',async()=>{
  expect(screen.getByLabelText('Reference run')).toHaveProperty('value','ref');
  expect(screen.getByLabelText('Candidate run')).toHaveProperty('value','trial');
 });
+
+it('shows changed inputs and only the affected replay trials',async()=>{
+ const base={parent:'old',started:1,repeats:2};
+ vi.mocked(researchApi.retrievalHistory).mockResolvedValue({items:[
+   {...base,id:'drift',status:'inputs_changed',diagnostics:{inputs:['corpus','dependencies'],
+     dependencies:{added:1,removed:0,updated:2}}},
+   {...base,id:'different',status:'mismatch',diagnostics:{trials:[{
+     case_id:'q2',repeat:2,executor:{selection:'reordered',coverage:[0.5,1]},delta:[0,0.5]
+   }]}}
+ ]});
+ render(<RetrievalExperiments runId="project" readOnly={false}/>);
+ fireEvent.click(screen.getByText('Retrieval experiments'));
+ expect(await screen.findByText(/Evidence corpus/)).toBeTruthy();
+ expect(screen.getByText(/1 added, 0 removed, 2 version changes/)).toBeTruthy();
+ expect(screen.getByText(/q2 · Repeat 2/)).toBeTruthy();
+ expect(screen.getByText(/Evidence reordered/)).toBeTruthy();
+ expect(screen.getByText(/50.0% → 100.0%/)).toBeTruthy();
+});

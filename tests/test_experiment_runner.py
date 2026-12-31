@@ -58,3 +58,55 @@ def test_cancelled_and_invalid_output(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_worker", malformed)
     result = runner.execute(tmp_path, ExperimentSpec())
     assert result["status"] == "failed" and "output_hash" not in result
+
+
+def test_input_diagnostics_are_scoped_and_do_not_expose_environment(tmp_path, monkeypatch):
+    previous = dict(config={"seconds": 60}, packages={"private": "1", "deleted": "2"},
+                    corpus="old", cases="old", code="old", python="3.11", platform="private-host")
+    current = dict(config={"seconds": 90}, packages={"private": "2", "added": "3"},
+                   corpus="new", cases="new", code="new", python="3.12", platform="new-host")
+    monkeypatch.setattr(runner, "inputs", lambda spec: current)
+    monkeypatch.setattr(runner, "_worker", lambda *args: pytest.fail("must not launch"))
+    result = runner.execute(tmp_path, ExperimentSpec(), previous={"attempt_id":"a"*32, "inputs":previous})
+    changes = result["diagnostics"]
+    assert set(changes["inputs"]) == {"config","dependencies","corpus","cases","code","python","platform"}
+    assert changes["settings"] == ["seconds"]
+    assert changes["dependencies"] == {"added":1, "removed":1, "updated":1}
+    assert "private" not in str(changes)
+
+
+def test_mismatch_diagnostics_by_question_and_repeat(tmp_path, monkeypatch):
+    from copy import deepcopy
+    method = dict(ids=["one","two"], metrics={"lexical_facet_coverage":.5})
+    row = dict(case_id="q", repeat=1, baseline=method, executor=deepcopy(method),
+               executor_status="completed", lexical_delta=0)
+    prior = [row, dict(deepcopy(row), repeat=2)]
+    current = deepcopy(prior)
+    current[1]["executor"]["ids"].reverse()
+    current[1]["executor"]["metrics"]["lexical_facet_coverage"] = 1
+    current[1]["lexical_delta"] = .5
+    current[1]["executor_status"] = "incomplete"
+    monkeypatch.setattr(runner, "inputs", lambda spec: {})
+    monkeypatch.setattr(runner, "_worker", lambda folder, spec: (folder/"results.json").write_text("{}"))
+    monkeypatch.setattr(runner, "normalize", lambda *args: current)
+    previous = dict(attempt_id="a"*32, inputs={}, pairs=prior, output_hash=runner.digest(prior))
+    result = runner.execute(tmp_path, ExperimentSpec(), previous=previous)
+    assert result["status"] == "mismatch"
+    change, = result["diagnostics"]["trials"]
+    assert (change["case_id"], change["repeat"]) == ("q",2)
+    assert change["executor"]["selection"] == "reordered"
+    assert change["executor"]["coverage"] == [.5, 1]
+    assert change["status"] == ["completed","incomplete"]
+    assert "baseline" not in change
+    assert json.loads((tmp_path/result["attempt_id"]/"manifest.json").read_bytes())["diagnostics"] == result["diagnostics"]
+
+
+def test_output_diagnostics_distinguish_added_and_removed_evidence():
+    from services.experiment_diagnostics import output_changes
+    selection = dict(ids=["a","b"], metrics={})
+    row = dict(case_id="q", repeat=1, baseline=selection, executor=selection,
+               executor_status="completed", lexical_delta=0)
+    other = dict(row, baseline=dict(selection, ids=["a","c","d"]))
+    diff = output_changes([row], [other])
+    assert diff["trials"][0]["baseline"] == {"selection":"changed","added":2,"removed":1}
+    assert output_changes([row], [row]) == {"trials":[]}

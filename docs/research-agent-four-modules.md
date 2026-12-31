@@ -291,3 +291,11 @@ Imported review 表示直接导入，无法推断实际审核人数。Merged rev
 Retrieval experiments 首次加载最近 50 条记录。Experiment status 按状态过滤，Load older experiments 追加更早的记录。隐藏运行中任务时仍可通过 Show active experiment 回到完整列表。切换筛选条件会从最新一页开始，刷新会重新加载当前筛选条件的第一页。
 
 在 Project comparison reports 点击 View original experiments，直接查看参考和候选实验及逐题指标。重新比较时沿用原方向，允许下降幅度需重新确认。点击 Replay 按原记录配置复跑，复跑任务会出现在最新记录中。Back to all experiments 返回完整历史。
+
+### P9 复跑差异诊断
+
+在 Experiment status 选择 inputs changed 或 mismatch。新复跑记录在 manifest.json、命令行输出和历史中提供 diagnostics。原有记录不回填。
+
+输入变化时停止执行，列出语料、来源清单、题目与评分条件、配置、代码与依赖声明、安装依赖、Python 和平台中发生变化的类别。项目来源清单也保存题目，题目变更可能同时触发两项。诊断只展示配置字段名和依赖增删、版本变化数量，不列出包名和主机信息。恢复输入后应从原成功记录复跑。
+
+输出不一致时按题号和轮次对齐，列出执行状态、基线与 Agent 的证据增删或顺序变化、覆盖率和两种方法差值的前后值。只比较规范化结果，不将耗时差异计入复现失败。差异定位不能证明因果关系。

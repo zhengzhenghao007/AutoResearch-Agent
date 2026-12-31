@@ -406,7 +406,7 @@ class ExperimentJobs:
             else:
                 record = runner.execute(self.base, ExperimentSpec(repeats=repeats),
                                         identity=identity, cancelled=cancelled, project=project)
-            result = {k:record[k] for k in ("pairs", "output_hash", "finished", "raw_sha256") if k in record}
+            result = {k:record[k] for k in ("pairs", "output_hash", "finished", "raw_sha256", "diagnostics") if k in record}
             result["corpus"] = record.get("inputs", {}).get("corpus")
             self._finish(identity, record["status"], result)
         except Exception:

@@ -104,7 +104,10 @@ def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
     run.papers[0].document.pages[0].text += " additional text"
     store.save(run)
     jobs.start(Submission(parent=first))
-    assert wait(jobs)["status"] == "inputs_changed"
+    changed = wait(jobs)
+    assert changed["status"] == "inputs_changed"
+    assert changed["diagnostics"] == {"inputs": ["corpus"]}
+    assert "pairs" not in changed
     assert jobs.review(first) == packet
     with monkeypatch.context() as patch:
         patch.setattr("evaluation.research_quality.blind", lambda report: {"items": []})

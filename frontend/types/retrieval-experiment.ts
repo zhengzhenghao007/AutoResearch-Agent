@@ -1,6 +1,7 @@
 type Selection = {metrics:{lexical_facet_coverage:number}};
 export type ProjectQuestion = {question:string;subquestions:string[];keywords:string[]};
 export type RetrievalAttempt = {
+ diagnostics?:ReplayDiagnostics;
  id:string; parent:string|null; started:number; status:string; repeats:number;
  corpus?:string; raw_sha256?:string; case?:{question:string;subquestions:string[]}|null;
  cases?:Array<{id:string;question:string;subquestions:string[];facets:string[][]}>;
@@ -35,4 +36,14 @@ type ReviewVote={reviewer:string;verdict:string;reason:string};
 export type ReviewDecision={
  uid:string;question:string;source_id:string;page:number;quote:string;
  first:ReviewVote;second:ReviewVote;decision:ReviewVote;
+};
+
+export type SelectionChange={
+ selection?:'changed'|'reordered';added?:number;removed?:number;
+ metrics?:string[];coverage?:[number,number];
+};
+export type ReplayDiagnostics={
+ inputs?:string[];settings?:string[];dependencies?:{added:number;removed:number;updated:number};
+ trials?:Array<{case_id:string;repeat:number;presence?:'added'|'removed';status?:[string,string];
+   baseline?:SelectionChange;executor?:SelectionChange;delta?:[number,number]}>;
 };

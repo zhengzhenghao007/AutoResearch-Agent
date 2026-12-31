@@ -1,5 +1,6 @@
 'use client';
 
+import ReplayDifferences from './ReplayDifferences';
 import ReportArchive from './ReportArchive';
 import ExperimentComparison from './ExperimentComparison';
 import ExperimentReviews from './ExperimentReviews';
@@ -149,7 +150,7 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
          <p>Scoring · {c.facets.map(f=>f.join(' or ')).join(', ')}</p>
        </section>)}
      </details>}
-     {row.status==='inputs_changed' && <p>Evidence, configuration, code or environment changed. Start a new comparison to establish a new baseline.</p>}
+     {['inputs_changed','mismatch'].includes(row.status) && <ReplayDifferences attempt={row}/>}
      {row.raw_sha256 && ['completed','reproduced'].includes(row.status) &&
        <><button type="button" disabled={busy} onClick={()=>submit(()=>download(row.id))}>Download blind review</button>
        <ExperimentReviews runId={runId} attempt={row.id} readOnly={readOnly}/></>}
