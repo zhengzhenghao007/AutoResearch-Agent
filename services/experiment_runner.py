@@ -10,6 +10,8 @@ import platform
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import CancelledError
 from uuid import uuid4
 
 from evaluation.evaluate_research_tasks import CASES, measure_selection, text_sha256
@@ -36,15 +38,31 @@ def inputs(spec):
                 python=platform.python_version(), platform=platform.platform())
 
 
-def _worker(folder, spec):
+def _worker(folder, spec, cancelled=None):
     env = {k:v for k,v in os.environ.items() if k.upper() in {
         "PATH","SYSTEMROOT","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL","SYSTEMDRIVE"}}
     env.update(PYTHON_DOTENV_DISABLED="1", PYTHONHASHSEED="0", PYTHONUTF8="1")
     with (folder / "worker.log").open("xb") as log:
-        subprocess.run([sys.executable, "-m", "evaluation.evaluate_research_tasks",
-                        "--output", str(folder / "results.json"), "--repeats", str(spec.repeats)],
-                       cwd=ROOT, env=env, timeout=spec.seconds, stdout=log,
-                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, check=True)
+        command = [sys.executable, "-m", "evaluation.evaluate_research_tasks",
+                   "--output", str(folder / "results.json"), "--repeats", str(spec.repeats)]
+        if cancelled and cancelled():
+            raise CancelledError()
+        with subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+            deadline = time.monotonic() + spec.seconds
+            try:
+                while proc.poll() is None:
+                    if cancelled and cancelled():
+                        raise CancelledError()
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, spec.seconds)
+                    time.sleep(.2)
+                if proc.returncode:
+                    raise subprocess.CalledProcessError(proc.returncode, command)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 def normalize(report, spec, binding):
@@ -82,9 +100,12 @@ def _save(folder, record):
     tmp.replace(folder / "manifest.json")
 
 
-def execute(base, spec, *, previous=None):
+def execute(base, spec, *, previous=None, identity=None, cancelled=None):
     spec = ExperimentSpec.model_validate(spec)
-    folder = Path(base).resolve() / uuid4().hex
+    identity = identity or uuid4().hex
+    if not re.fullmatch("[a-f0-9]{32}", identity):
+        raise ValueError("Invalid attempt ID")
+    folder = Path(base).resolve() / identity
     folder.mkdir(parents=True)
     record = dict(attempt_id=folder.name, parent=previous and previous["attempt_id"],
                   started=datetime.now(timezone.utc).isoformat(), status="running", human_review="pending")
@@ -100,7 +121,10 @@ def execute(base, spec, *, previous=None):
         if previous and binding != previous["inputs"]:
             record["status"] = "inputs_changed"
         else:
-            _worker(folder, spec)
+            if cancelled is None:
+                _worker(folder, spec)
+            else:
+                _worker(folder, spec, cancelled)
             if sum(f.stat().st_size for f in folder.iterdir()) > MAX_BYTES:
                 raise ValueError("Output exceeds 32 MiB")
             raw = (folder / "results.json").read_bytes()
@@ -113,6 +137,8 @@ def execute(base, spec, *, previous=None):
                 status = "reproduced" if previous["output_hash"] == output else "mismatch"
             record.update(status=status, pairs=pairs, output_hash=output,
                           raw_sha256=hashlib.sha256(raw).hexdigest())
+    except CancelledError:
+        record["status"] = "cancelled"
     except subprocess.TimeoutExpired:
         record["status"] = "timeout"
     except KeyboardInterrupt:
@@ -126,7 +152,7 @@ def execute(base, spec, *, previous=None):
     return record
 
 
-def replay(base, attempt):
+def replay(base, attempt, *, identity=None, cancelled=None):
     if not re.fullmatch("[a-f0-9]{32}", attempt):
         raise ValueError("Invalid attempt identifier")
     folder = Path(base) / attempt
@@ -136,7 +162,7 @@ def replay(base, attempt):
     raw = (folder / "results.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != prior["raw_sha256"] or digest(prior["pairs"]) != prior["output_hash"]:
         raise ValueError("Prior result integrity check failed")
-    return execute(base, ExperimentSpec.model_validate(prior["inputs"]["config"]), previous=prior)
+    return execute(base, ExperimentSpec.model_validate(prior["inputs"]["config"]), previous=prior, identity=identity, cancelled=cancelled)
 
 
 def main():

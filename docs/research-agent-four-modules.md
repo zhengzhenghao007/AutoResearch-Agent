@@ -233,3 +233,11 @@ python -m services.experiment_runner --replay <attempt_id>
 manifest.json 包含运行 ID、父记录、环境与依赖版本、Git HEAD、工作区代码和输入摘要、逐题引文 ID、指标与差值。results.json 保留原始输出，results-human-review.json 供人工复核，worker.log 保存运行日志。输入变化返回 inputs_changed。复跑校验原始结果完整性，比较按题和轮次排序的选择、状态与指标，排除随机 ID 和耗时。reproduced 仅表示规范化结果一致。单题 incomplete 会保留，实验成功不表示全部题目有答案。
 
 lexical_delta 是子问题检索减去基线的关键词覆盖率。干扰词也可能命中，不能用来证明语义支持或科学准确性。未导入独立标签时人工评审状态为 pending。
+
+### P9 后台检索实验
+
+展开 Data & Figures → Retrieval experiments，选择 1 至 5 次重复并点击 Start comparison。当前使用固定三篇论文和五道题，不修改项目论文、观测或手稿。Paired keyword coverage 按题和轮次显示基线、Agent、百分点差及执行状态。关键词覆盖率不能替代人工证据审核。
+
+项目历史显示最近 50 次尝试。成功记录可用 Replay 按原配置复跑，保留父记录编号。输入变化显示 inputs_changed，输出不一致显示 mismatch。取消请求先进入 cancelling，后台停止后显示 cancelled。失败或超时均保留记录。
+
+每个存储根目录同时允许一项后台实验。任务由服务进程中的线程管理，状态保存在 retrieval-experiments/jobs.sqlite3。服务意外退出后不会自动续跑，查询或新建时会将启动超过 300 秒仍在运行或取消中的任务标记为 interrupted。

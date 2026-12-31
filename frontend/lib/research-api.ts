@@ -1,3 +1,4 @@
+import type {RetrievalAttempt} from '@/types/retrieval-experiment';
 import type {AcquiredPaper,AcquisitionSelection} from '@/types/metadata-search';
 import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
@@ -82,6 +83,9 @@ export const researchApi = {
  noveltyNotes:(id:string)=>request<{items:SavedNote[]}>(`/runs/${encodeURIComponent(id)}/novelty-notes`),
  searchPriorWork:(id:string,snapshot:string,query:string,sources:SearchProvider[])=>request<PriorWorkResult>(`/runs/${encodeURIComponent(id)}/novelty-search`,json({snapshot,query,sources,approved:true})),
  priorWorkHistory:(id:string)=>request<{items:PriorWorkResult[]}>(`/runs/${encodeURIComponent(id)}/novelty-search`,{cache:"no-store"}),
+ retrievalHistory:(id:string)=>request<{items:RetrievalAttempt[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,{cache:'no-store'}),
+ startRetrieval:(id:string,body:{parent:string}|{repeats:number})=>request<{id:string}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,json(body)),
+ cancelRetrieval:(id:string,attempt:string)=>request<{requested:boolean}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/cancel`,json({})),
  noveltyReview:(id:string,proposal:Proposal)=>request<NoveltyReport>(`/runs/${encodeURIComponent(id)}/novelty-review`,json(proposal)),
  investigation: (id:string, sourceIds:string[]) => request<InvestigationReport>(`/runs/${encodeURIComponent(id)}/investigation`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_ids:sourceIds})}),
   originalPdf:(id:string,source:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/papers/${encodeURIComponent(source)}/original`,undefined,true),

@@ -3,6 +3,7 @@ from schemas.multi_source_search import SearchRequest as MetadataSearchRequest
 from services.search_history import search_and_save, search_history
 from schemas.research_investigation import InvestigationRequest
 from services.research_investigation import build_investigation
+from services.experiment_jobs import ExperimentJobs, Submission as ExperimentSubmission
 from services.novelty_search import ExternalQuery, search_external, saved_external
 from services.novelty_review import Annotation as NoveltyAnnotation, Proposal, gap_report, save_annotation, history as novelty_history
 """Local evidence workspace API. Existing /api/papers contracts stay intact."""
@@ -374,3 +375,20 @@ def search_prior_work(run_id: str, request: ExternalQuery, flow: Annotated[Evide
 @router.get('/runs/{run_id}/novelty-search')
 def prior_work_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: {"items": saved_external(flow.store, run_id)})
+
+
+@router.get('/runs/{run_id}/retrieval-experiments')
+def retrieval_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).list()})
+
+
+@router.post('/runs/{run_id}/retrieval-experiments')
+def submit_retrieval(run_id: str, request: ExperimentSubmission,
+                     flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {'id': ExperimentJobs(flow.store, run_id).start(request)})
+
+
+@router.post('/runs/{run_id}/retrieval-experiments/{attempt_id}/cancel')
+def cancel_retrieval(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    invoke(lambda: ExperimentJobs(flow.store, run_id).cancel(attempt_id))
+    return {'requested': True}
