@@ -3,7 +3,7 @@ import {it,expect,vi} from 'vitest';
 import RetrievalExperiments from '@/components/RetrievalExperiments';
 import {researchApi} from '@/lib/research-api';
 
-vi.mock('@/lib/research-api',()=>({researchApi:{retrievalHistory:vi.fn(),startRetrieval:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{retrievalHistory:vi.fn(),startRetrieval:vi.fn(),reportIndex:vi.fn()}}));
 
 it('loads on demand and replays the selected attempt',async()=>{
  const method={metrics:{lexical_facet_coverage:0.5}};
@@ -38,4 +38,40 @@ it('submits independent retrieval and scoring inputs for each question',async()=
      {question:'What about coverage?',subquestions:[],keywords:['conditional']}
    ]
  }));
+});
+
+it('loads older runs and disables replay when a filter hides an active job',async()=>{
+ const row={parent:null,started:1,repeats:1,status:'completed'};
+ const history=vi.mocked(researchApi.retrievalHistory);
+ history.mockResolvedValueOnce({items:[{...row,id:'latest'}],next_cursor:3})
+   .mockResolvedValueOnce({items:[{...row,id:'older'}],next_cursor:null})
+   .mockResolvedValue({items:[{...row,id:'older'}],active:true});
+ render(<RetrievalExperiments runId="project" readOnly={false}/>);
+ fireEvent.click(screen.getByText('Retrieval experiments'));
+ fireEvent.click(await screen.findByText('Load older experiments'));
+ expect(await screen.findByText(/older · completed/)).toBeTruthy();
+ expect(screen.getByText(/latest · completed/)).toBeTruthy();
+ expect(history).toHaveBeenCalledWith('project',{before:3});
+ fireEvent.change(screen.getByLabelText('Experiment status'),{target:{value:'completed'}});
+ await waitFor(()=>expect(screen.getByText('Replay')).toHaveProperty('disabled',true));
+ expect(history).toHaveBeenLastCalledWith('project',{status:'completed'});
+});
+
+it('opens both original runs from the report in the saved direction',async()=>{
+ const report={id:'r',revision:'v',baseline:'ref',candidate:'trial',created:1,allowed_drop:0,
+   status:'pass' as const,before:1,after:1,delta:0};
+ vi.mocked(researchApi.reportIndex).mockResolvedValue({items:[{report,merge:null}],next_cursor:null});
+ const history=vi.mocked(researchApi.retrievalHistory);
+ history.mockResolvedValueOnce({items:[]}).mockResolvedValue({items:['trial','ref'].map(id=>({
+   id,started:1,repeats:1,parent:null,status:'completed',raw_sha256:'hash'
+ }))});
+ render(<RetrievalExperiments runId="project" readOnly={false}/>);
+ fireEvent.click(screen.getByText('Retrieval experiments'));
+ await waitFor(()=>expect(screen.getByText('No matching experiments.')).toBeTruthy());
+ fireEvent.click(screen.getByText('Project comparison reports'));
+ fireEvent.click(await screen.findByText('View original experiments'));
+ expect(await screen.findByText(/trial · completed/)).toBeTruthy();
+ expect(history).toHaveBeenLastCalledWith('project',{baseline:'ref',candidate:'trial'});
+ expect(screen.getByLabelText('Reference run')).toHaveProperty('value','ref');
+ expect(screen.getByLabelText('Candidate run')).toHaveProperty('value','trial');
 });

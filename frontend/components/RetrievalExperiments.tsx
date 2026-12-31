@@ -3,7 +3,7 @@
 import ReportArchive from './ReportArchive';
 import ExperimentComparison from './ExperimentComparison';
 import ExperimentReviews from './ExperimentReviews';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {researchApi} from '@/lib/research-api';
 import type {RetrievalAttempt} from '@/types/retrieval-experiment';
 
@@ -13,7 +13,22 @@ const percent = (n:number) => (100*n).toFixed(1);
 export default function RetrievalExperiments({runId,readOnly}:{runId:string;readOnly:boolean}) {
  const [open,setOpen]=useState(false);
  const [rows,setRows]=useState<RetrievalAttempt[]>([]);
+ const [filter,setFilter]=useState<{status?:string;baseline?:string;candidate?:string}>({});
+ const [before,setBefore]=useState<number>();
+ const [cursor,setCursor]=useState<number|null>(null);
+ const [running,setRunning]=useState(false);
+ const [loading,setLoading]=useState(false);
  const [version,refresh]=useState(0);
+ const historyHeading=useRef<HTMLHeadingElement>(null);
+ function changeFilter(next:typeof filter){
+   setRows([]);
+   setCursor(null);
+   setBefore(undefined);
+   setFilter(next);
+   setLoading(true);
+   setError('');
+   setLoadError('');
+ }
  const [repeats,setRepeats]=useState(1);
  const [project,setProject]=useState(false);
  const [drafts,setDrafts]=useState([{question:'',queries:'',terms:''}]);
@@ -38,25 +53,37 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
    if(!open || busy) return;
    let stopped=false;
    let timer:ReturnType<typeof setTimeout>;
-   async function load(){
+   async function load(older=before){
      try {
-       const {items}=await researchApi.retrievalHistory(runId);
+       const page=await researchApi.retrievalHistory(runId,older?{...filter,before:older}:filter);
+       const {items}=page;
        if(stopped) return;
-       setRows(items);
+       const hasActive=page.active??items.some(active);
+       setRunning(hasActive);
+       setRows(previous=>{
+         if(older) return [...previous,...items.filter(row=>!previous.some(p=>p.id===row.id))];
+         if(!before) return items;
+         // Refresh the live first page without removing expanded history.
+         const ids=new Set(items.map(row=>row.id));
+         return [...items,...previous.filter(row=>!active(row)&&!ids.has(row.id))];
+       });
+       if(older || !before) setCursor(page.next_cursor??null);
        setLoadError('');
-       if(items.some(active)) timer=setTimeout(load,1500);
+       if(hasActive || older) timer=setTimeout(()=>load(0),older?0:1500);
      } catch(e) {
        if(!stopped) setLoadError(String(e));
+     } finally {
+       if(!stopped) setLoading(false);
      }
    }
    void load();
    return ()=>{stopped=true;clearTimeout(timer);};
- },[runId,open,version,busy]);
+ },[runId,open,version,busy,filter,before]);
 
- async function submit(action:()=>Promise<unknown>){
+ async function submit(action:()=>Promise<unknown>,showLatest=false){
    setBusy(true);
    setError('');
-   try {await action();}
+   try {await action();if(showLatest) changeFilter({});}
    catch(e){setError(String(e));}
    finally {setBusy(false);refresh(v=>v+1);}
  }
@@ -69,8 +96,8 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
    link.click();
    setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const disabled=readOnly || busy || rows.some(active);
- return <details className="research-advanced" onToggle={e=>setOpen(e.currentTarget.open)}>
+ const disabled=readOnly || busy || running;
+ return <details className="research-advanced" onToggle={e=>{setOpen(e.currentTarget.open);setLoading(e.currentTarget.open);}}>
    <summary>Retrieval experiments</summary>
    <label>Corpus <select disabled={disabled} value={project?'project':'demo'} onChange={e=>setProject(e.target.value==='project')}>
      <option value="demo">Demo · 3 papers, 5 questions</option>
@@ -93,14 +120,27 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
      <label>Repeats <select disabled={disabled} value={repeats} onChange={e=>setRepeats(Number(e.target.value))}>
        {[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}
      </select></label>
-     <button type="button" disabled={disabled || invalid} onClick={()=>submit(()=>researchApi.startRetrieval(runId,project?{repeats,questions}:{repeats}))}>Start comparison</button>
-     <button type="button" onClick={()=>refresh(v=>v+1)}>Refresh history</button>
+     <button type="button" disabled={disabled || invalid} onClick={()=>submit(()=>researchApi.startRetrieval(runId,project?{repeats,questions}:{repeats}),true)}>Start comparison</button>
+     <button type="button" onClick={()=>{setLoading(true);setBefore(undefined);refresh(v=>v+1);}}>Refresh history</button>
    </div>
    {(error || loadError) && <p role="alert">{error || loadError}</p>}
-   <ReportArchive key={runId} runId={runId}/>
+   <ReportArchive key={runId} runId={runId} onLocate={(baseline,candidate)=>{
+     changeFilter({baseline,candidate});
+     historyHeading.current?.focus();
+   }}/>
+   <h4 tabIndex={-1} ref={historyHeading}>{filter.baseline?'Original experiments':'Experiment history'}</h4>
+   {filter.baseline ? <button type="button" onClick={()=>changeFilter({})}>Back to all experiments</button> :
+     <label>Experiment status <select value={filter.status??''} onChange={e=>changeFilter(e.target.value?{status:e.target.value}:{})}>
+       <option value="">All statuses</option>
+       {['running','cancelling','completed','reproduced','inputs_changed','mismatch','cancelled','failed','timeout','interrupted'].map(status=>
+         <option key={status} value={status}>{status.replace('_',' ')}</option>)}
+     </select></label>}
+   {loading && <p role="status">Loading experiment history…</p>}
+   {running && !rows.some(active) && <button type="button" onClick={()=>changeFilter({})}>Show active experiment</button>}
+   {!loading && !loadError && !rows.length && <p>No matching experiments.</p>}
    <ExperimentComparison readOnly={readOnly} runId={runId} attempts={rows}/>
    {rows.map(row=><article key={row.id}>
-     <h4>{row.id.slice(0,8)} · {row.status}</h4>
+     <h4>{filter.baseline && (filter.baseline===row.id?'Reference · ':'Candidate · ')}{row.id.slice(0,8)} · {row.status}</h4>
      <p>{row.cases?.length ? 'Project evidence' : row.case ? row.case.question+' · '+row.case.subquestions.join(', ') : 'Demo'} {row.corpus && ' · Corpus '+row.corpus.slice(0,12)}</p>
      {!!row.cases?.length && <details><summary>Questions and scoring criteria ({row.cases.length})</summary>
        {row.cases.map(c=><section key={c.id}>
@@ -115,8 +155,8 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
        <ExperimentReviews runId={runId} attempt={row.id} readOnly={readOnly}/></>}
      <p>{new Date(row.started*1000).toLocaleString()} · Repeats {row.repeats}{row.parent && ' · Replay of '+row.parent.slice(0,8)}</p>
      {row.status==='running' && <button type="button" disabled={readOnly || busy} onClick={()=>submit(()=>researchApi.cancelRetrieval(runId,row.id))}>Cancel</button>}
-     {['completed','reproduced'].includes(row.status) && <button type="button" disabled={disabled} onClick={()=>submit(()=>researchApi.startRetrieval(runId,{parent:row.id}))}>Replay</button>}
-     {!!row.pairs?.length && <details><summary>Paired keyword coverage</summary>
+     {['completed','reproduced'].includes(row.status) && <button type="button" disabled={disabled} onClick={()=>submit(()=>researchApi.startRetrieval(runId,{parent:row.id}),true)}>Replay</button>}
+     {!!row.pairs?.length && <details open={filter.baseline?true:undefined}><summary>Paired keyword coverage</summary>
        <div style={{overflowX:'auto'}}><table>
          <thead><tr><th>Question</th><th>Repeat</th><th>Baseline</th><th>Agent</th><th>Change (pp)</th><th>Status</th></tr></thead>
          <tbody>{row.pairs.map(p=><tr key={p.case_id+':'+p.repeat}>
@@ -128,5 +168,6 @@ export default function RetrievalExperiments({runId,readOnly}:{runId:string;read
        </table></div>
      </details>}
    </article>)}
+   {cursor!==null && <button type="button" disabled={loading||busy} onClick={()=>{setLoading(true);setBefore(cursor);refresh(v=>v+1);}}>Load older experiments</button>}
  </details>;
 }

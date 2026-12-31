@@ -71,6 +71,9 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     assert client.get(pair).status_code == 400
     assert client.post(pair, json={}).status_code == 400
     comparison = f"{url}/{identity}/compare/other"
+    assert client.get(url + "?status=failed").json()["active"] is True
+    assert client.get(url + "?before=-1").status_code == 422
+    assert client.get(url + "?status=bogus").status_code == 400
     assert client.get(url + "/reports").json() == {"items": [], "next_cursor": None}
     assert client.get(url + "/reports?before=-1").status_code == 422
     assert client.get(reviews + "/missing/decisions").status_code == 400
@@ -181,6 +184,14 @@ def test_batch_separates_queries_from_scoring(tmp_path):
         db.executemany("INSERT INTO attempts VALUES(?,?,NULL,1,0,'failed','{}')",
                        [(f"{i:032x}", run.id) for i in range(51)])
     assert identity not in {row["id"] for row in reopened.list()}
+    newest = reopened.history(status="failed")
+    assert len(newest["items"]) == 50
+    last = reopened.history(status="failed", before=newest["next_cursor"])
+    assert len(last["items"]) == 1 and last["next_cursor"] is None
+    assert reopened.history(status="completed")["items"][0]["id"] == identity
+    pair = reopened.history(baseline=candidate, candidate=identity)
+    assert [item["id"] for item in pair["items"]] == [identity, candidate]
+    assert all(len(item["pairs"]) == 4 for item in pair["items"])
     page = reopened.report_index(limit=1)
     assert page["items"][0]["merge"]["first"] == first
     assert "reviewer" not in str(page)
@@ -195,6 +206,8 @@ def test_batch_separates_queries_from_scoring(tmp_path):
     store.save(ResearchRun(id=stranger, topic="other", plan=[]))
     isolated = ExperimentJobs(store, stranger)
     assert isolated.report_index()["items"] == []
+    with pytest.raises(ValueError):
+        isolated.history(baseline=identity, candidate=candidate)
     with pytest.raises(ValueError):
         isolated.review_decisions(scope, merged)
     assert reopened.saved_review(scope, merged) == dict(packet, items=[decision["items"][0], *packet["items"][1:]])

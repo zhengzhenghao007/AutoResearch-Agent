@@ -84,6 +84,8 @@ class ExperimentJobs:
                 fingerprint TEXT NOT NULL, report TEXT NOT NULL,
                 UNIQUE(project, baseline, candidate, fingerprint))""")
 
+            db.execute("CREATE INDEX IF NOT EXISTS attempts_by_project ON attempts(project)")
+            db.execute("CREATE INDEX IF NOT EXISTS attempts_by_status ON attempts(project,status)")
             db.execute("CREATE INDEX IF NOT EXISTS reports_by_project ON comparison_history(project)")
 
     @contextmanager
@@ -98,12 +100,37 @@ class ExperimentJobs:
                       WHERE status IN ('running','cancelling') AND started < ?""", (time.time()-300,))
 
     def list(self):
+        return self.history()["items"]
+
+    def history(self, before=None, status=None, baseline=None, candidate=None):
+        if status is not None and status not in {
+            "running", "cancelling", "cancelled", "interrupted", "failed", "timeout",
+            "completed", "reproduced", "mismatch", "inputs_changed"
+        }:
+            raise ValueError("Unknown experiment status.")
         with self.db() as db:
             self._recover(db)
-            rows = db.execute("""SELECT * FROM attempts WHERE project=? ORDER BY rowid DESC LIMIT 50""",
-                              (self.run_id,))
-            return [dict(id=r["id"], parent=r["parent"], repeats=r["repeats"], started=r["started"],
-                         status=r["status"], **json.loads(r["result"])) for r in rows]
+            active = db.execute("""SELECT 1 FROM attempts
+                WHERE project=? AND status IN ('running','cancelling') LIMIT 1""",
+                (self.run_id,)).fetchone() is not None
+            if baseline is not None or candidate is not None:
+                if not baseline or not candidate or baseline == candidate or status or before:
+                    raise ValueError("Select two different experiments without history filters.")
+                # The comparison panel defaults to candidate first, reference second.
+                rows = db.execute("""SELECT * FROM attempts WHERE project=? AND id IN (?,?)
+                    ORDER BY id=? DESC""", (self.run_id, baseline, candidate, candidate)).fetchall()
+                if len(rows) != 2:
+                    raise ValueError("Experiment pair not found in this project.")
+            else:
+                query = "SELECT rowid AS cursor,* FROM attempts WHERE project=? AND rowid<?"
+                args = [self.run_id, before if before is not None else 2**63-1]
+                if status:
+                    query += " AND status=?"
+                    args.append(status)
+                rows = db.execute(query + " ORDER BY rowid DESC LIMIT 51", args).fetchall()
+            items = [dict(id=r["id"], parent=r["parent"], repeats=r["repeats"], started=r["started"],
+                          status=r["status"], **json.loads(r["result"])) for r in rows[:50]]
+            return dict(items=items, active=active, next_cursor=rows[49]["cursor"] if len(rows)>50 else None)
 
     def start(self, request):
         identity = uuid4().hex

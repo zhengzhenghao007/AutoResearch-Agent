@@ -378,8 +378,10 @@ def prior_work_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(ge
 
 
 @router.get('/runs/{run_id}/retrieval-experiments')
-def retrieval_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
-    return invoke(lambda: {'items': ExperimentJobs(flow.store, run_id).list()})
+def retrieval_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)],
+                      before: Annotated[int | None, Query(gt=0, le=2**63-1)] = None,
+                      status: str | None = None, baseline: str | None = None, candidate: str | None = None):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).history(before, status, baseline, candidate))
 
 
 @router.post('/runs/{run_id}/retrieval-experiments')

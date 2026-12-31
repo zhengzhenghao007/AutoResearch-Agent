@@ -83,7 +83,11 @@ export const researchApi = {
  noveltyNotes:(id:string)=>request<{items:SavedNote[]}>(`/runs/${encodeURIComponent(id)}/novelty-notes`),
  searchPriorWork:(id:string,snapshot:string,query:string,sources:SearchProvider[])=>request<PriorWorkResult>(`/runs/${encodeURIComponent(id)}/novelty-search`,json({snapshot,query,sources,approved:true})),
  priorWorkHistory:(id:string)=>request<{items:PriorWorkResult[]}>(`/runs/${encodeURIComponent(id)}/novelty-search`,{cache:"no-store"}),
- retrievalHistory:(id:string)=>request<{items:RetrievalAttempt[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,{cache:'no-store'}),
+ retrievalHistory:(id:string,options:{before?:number;status?:string;baseline?:string;candidate?:string}={})=>{
+   const query=new URLSearchParams();
+   for(const [key,value] of Object.entries(options)) if(value!=null) query.set(key,String(value));
+   return request<{items:RetrievalAttempt[];next_cursor?:number|null;active?:boolean}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments${query.size?'?'+query:''}`,{cache:'no-store'});
+ },
  reportIndex:(id:string,before?:number)=>request<{items:ArchivedReport[];next_cursor:number|null}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/reports${before?'?before='+before:''}`,{cache:'no-store'}),
  reviewDecisions:(id:string,attempt:string,revision:string)=>request<{items:ReviewDecision[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/reviews/${encodeURIComponent(revision)}/decisions`,{cache:'no-store'}),
  comparisonHistory:(id:string,baseline:string,candidate:string)=>request<{items:SavedComparison[]}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(baseline)}/compare/${encodeURIComponent(candidate)}/history`,{cache:'no-store'}),

@@ -12,7 +12,9 @@ function download(blob:Blob,name:string){
  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
-function ArchiveEntry({runId,entry}:{runId:string;entry:ArchivedReport}){
+type ArchiveProps={runId:string;onLocate?:(baseline:string,candidate:string)=>void};
+
+function ArchiveEntry({runId,entry,onLocate}:ArchiveProps & {entry:ArchivedReport}){
  const {report:r,merge}=entry;
  const scope='pool-'+r.baseline+'-'+r.candidate;
  const [decisions,setDecisions]=useState<ReviewDecision[]|null>(null);
@@ -32,6 +34,7 @@ function ArchiveEntry({runId,entry}:{runId:string;entry:ArchivedReport}){
    <p>Reference {r.baseline.slice(0,8)} → Candidate {r.candidate.slice(0,8)} · Allowed drop {(100*r.allowed_drop).toFixed(2)} pp</p>
    <p>{r.status==='insufficient'?'Insufficient evidence · '+r.missing.length+' missing rows':
      (r.status==='pass'?'Within tolerance':'Regression')+' · Strict support '+(100*r.before).toFixed(2)+'% → '+(100*r.after).toFixed(2)+'%'}</p>
+   {onLocate && <button type="button" onClick={()=>onLocate(r.baseline,r.candidate)}>View original experiments</button>}
    <button type="button" onClick={()=>download(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}),'comparison-'+r.id)}>Download report</button>
    <button type="button" disabled={busy} onClick={()=>load(r.revision)}>Download review {r.revision.slice(0,8)}</button>
    {merge && <>
@@ -53,7 +56,7 @@ function ArchiveEntry({runId,entry}:{runId:string;entry:ArchivedReport}){
  </article>;
 }
 
-export default function ReportArchive({runId}:{runId:string}){
+export default function ReportArchive({runId,onLocate}:ArchiveProps){
  const [entries,setEntries]=useState<ArchivedReport[]>([]);
  const [cursor,setCursor]=useState<number|null>(null);
  const [busy,setBusy]=useState(false);
@@ -75,7 +78,7 @@ export default function ReportArchive({runId}:{runId:string}){
    {busy && <p role="status">Loading reports…</p>}
    {error && <p role="alert">{error}</p>}
    {!busy&&!error&&!entries.length && <p>No saved comparison reports.</p>}
-   {entries.map(entry=><ArchiveEntry key={entry.report.id} runId={runId} entry={entry}/>)}
+   {entries.map(entry=><ArchiveEntry onLocate={onLocate} key={entry.report.id} runId={runId} entry={entry}/>)}
    {cursor!==null && <button type="button" disabled={busy} onClick={()=>load(cursor)}>Load older reports</button>}
  </details>;
 }
