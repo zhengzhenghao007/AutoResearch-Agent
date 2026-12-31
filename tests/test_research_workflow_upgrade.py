@@ -128,3 +128,40 @@ def test_unrelated_import_keeps_gap(tmp_path):
     preview = ex.preview_replan(run.id, old.id)
     assert not preview.questions and preview.unresolved == ['xyznonexistent']
     assert len(ex.list(run.id)) == 1
+
+
+def test_covered_question_source_replacement_and_removal(tmp_path):
+    store, run = setup(tmp_path)
+    ex = ResearchTaskExecutor(store)
+    task = finish(store, run, ex.create(run.id, ResearchTaskCreate(
+        question="coverage", subquestions=["coverage"])))
+    check = task.steps[-1].result
+    assert check.evidence_ids and not check.gaps
+    for paper in run.papers:
+        paper.document.source.sha256 = "b" * 64
+    store.save(run)
+    replaced = ex.preview_replan(run.id, task.id)
+    assert replaced.invalidated == ["coverage"]
+    assert replaced.questions == ["coverage"]
+    store.save(ResearchRun(id=run.id, topic=run.topic, plan=[]))
+    removed = ex.preview_replan(run.id, task.id)
+    assert removed.invalidated == removed.unresolved == ["coverage"]
+    assert not removed.questions
+    assert ex.snapshot(run.id, task.id).steps[-1].result == check
+
+
+def test_unchanged_binding_and_legacy_checkpoint(tmp_path):
+    store, run = setup(tmp_path)
+    ex = ResearchTaskExecutor(store)
+    task = finish(store, run, ex.create(run.id, ResearchTaskCreate(
+        question="coverage", subquestions=["coverage"])))
+    checked = task.steps[-1].result
+    assert checked.bindings
+    unrelated = next(p for p in run.papers if not any(e.id in checked.bindings for e in p.evidence))
+    unrelated.document.source.sha256 = "d" * 64
+    store.save(run)
+    assert not ex.preview_replan(run.id, task.id).invalidated
+    with ex._db() as db:
+        checked.bindings.clear()
+        ex._save(db, task)
+    assert ex.preview_replan(run.id, task.id).invalidated == ["coverage"]

@@ -113,7 +113,7 @@ class ResearchTaskExecutor:
         parent = self.snapshot(run_id, task_id)
         run = self.store.load(run_id)
         binding = source_hash(run)
-        questions, unresolved = [], []
+        questions, unresolved, invalidated = [], [], []
         changed = task_source_hash(run, parent.mode) != parent.source_sha256
         reason = "Sources unchanged. No new plan needed."
         if changed:
@@ -126,22 +126,29 @@ class ResearchTaskExecutor:
                 if check.tool != 'inspect_sources':
                     continue
                 old = check.result
-                if old and old.evidence_ids and not old.gaps:
-                    continue
                 question = next(q.question for q in probe.subquestions if q.id == check.question_id)
                 retrieval = next(s for s in probe.steps if s.id == check.depends_on[0])
                 try:
+                    lost = set()
+                    if old and old.evidence_ids:
+                        current = self._inspect(run, probe, check, deadline)
+                        lost = {eid for eid in old.evidence_ids if eid not in old.bindings
+                                or current.bindings.get(eid) != old.bindings[eid]}
+                        if lost:
+                            invalidated.append(question)
+                        elif not old.gaps:
+                            continue
                     retrieval.result = self._retrieve(run, probe, retrieval, deadline)
                     found = self._inspect(run, probe, check, deadline)
                 except TimeoutError as exc:
                     raise ValueError("Preview exceeded five seconds. Narrow the research question.") from exc
                 added = set(found.evidence_ids) - set(old.evidence_ids if old else [])
-                (questions if added else unresolved).append(question)
-            reason = ("New matching quotations found. Recheck these questions in a linked evidence plan."
+                (questions if added or (lost and found.evidence_ids) else unresolved).append(question)
+            reason = ("Matching quotations available. Recheck these questions in a linked evidence plan."
                       if questions else "No new matching quotations for unresolved questions.")
-        token = _hash([parent.id, parent.source_sha256, task_source_hash(run, parent.mode), questions, unresolved])
+        token = _hash([parent.id, parent.source_sha256, task_source_hash(run, parent.mode), questions, unresolved, invalidated])
         return ReplanPreview(token=token, source_sha256=binding, questions=questions,
-                             unresolved=unresolved, reason=reason)
+                             unresolved=unresolved, invalidated=invalidated, reason=reason)
 
     def apply_replan(self, run_id, task_id, token):
         preview = self.preview_replan(run_id, task_id)
@@ -275,7 +282,7 @@ class ResearchTaskExecutor:
 
     def _inspect(self, run, task, step, deadline):
         prior = next(s for s in task.steps if s.id == step.depends_on[0]).result
-        valid, gaps = [], list(prior.gaps)
+        valid, gaps, bindings = [], list(prior.gaps), {}
         for eid in prior.evidence_ids:
             if self.clock() >= deadline: raise TimeoutError()
             matches = [(p, e) for p in run.papers for e in p.evidence if e.id == eid]
@@ -288,8 +295,11 @@ class ResearchTaskExecutor:
             if (evidence.source_id != paper.document.source.id or len(pages) != 1
                     or quote not in ' '.join(pages[0].text.split())):
                 gaps.append(humanize('Invalid source/page/quote binding: {eid}').format(eid=eid))
-            else: valid.append(eid)
-        return TaskResult(evidence_ids=valid, gaps=gaps,
+            else:
+                valid.append(eid)
+                bindings[eid] = _hash([evidence.source_id, paper.document.source.sha256,
+                                       evidence.page, evidence.quote, pages[0].text])
+        return TaskResult(evidence_ids=valid, gaps=gaps, bindings=bindings,
                           summary=humanize('Source IDs, page numbers and literal quotations checked. Lexical retrieval does not establish semantic support or scientific truth.'))
 
     def _retrieve(self, run, task, step, deadline):

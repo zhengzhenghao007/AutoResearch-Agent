@@ -146,11 +146,12 @@ test('shows shared plan limits and pause reason',async()=>{
 });
 
 test('previews changed sources before creating a linked plan',async()=>{
- vi.mocked(researchApi.previewReplan).mockResolvedValue({token:'token',questions:['New match'],unresolved:['Still missing'],reason:'Check sources'});
+ vi.mocked(researchApi.previewReplan).mockResolvedValue({token:'token',questions:['New match'],unresolved:['Still missing'],invalidated:['Earlier finding'],reason:'Check sources'});
  vi.mocked(researchApi.applyReplan).mockResolvedValue({...task,id:'child',parent_task_id:task.id});
  render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
  await userEvent.click(await screen.findByText('Preview updated evidence plan'));
  expect(await screen.findByText('Still missing')).toBeInTheDocument();
+ expect(screen.getByText('Earlier finding')).toBeInTheDocument();
  expect(researchApi.applyReplan).not.toHaveBeenCalled();
  await userEvent.click(screen.getByText('Create linked evidence plan'));
  expect(researchApi.applyReplan).toHaveBeenCalledWith(task.run_id,task.id,'token');

@@ -139,3 +139,36 @@ def test_download_slots_are_shared_and_bounded(setup):
     assert _reserve_download(ResearchStore(flow.store.root), 101) == 2
     for _ in range(4): _reserve_download(flow.store, 101)
     with pytest.raises(ValueError, match='queue'): _reserve_download(flow.store, 101)
+
+
+def test_authorized_gap_to_import_and_replan(setup):
+    from pathlib import Path
+    from schemas.research_tasks import ResearchTaskCreate
+    from services.research_tasks import ResearchTaskExecutor
+    from services.research_supplement import SupplementRequest, supplement
+    from services.multi_source_search import multi_search
+    flow, rid = setup
+    ex = ResearchTaskExecutor(flow.store)
+    old = ex.create(rid, ResearchTaskCreate(question="algorithm", subquestions=["algorithm"]))
+    for _ in old.steps:
+        old = ex.next(rid, old.id)
+    assert old.status == "incomplete"
+    request = SupplementRequest(approved=True, source_sha256=old.source_sha256,
+                                query="algorithm", sources=["arxiv"])
+    hit = SearchHit(source="arxiv", source_id="2401.12345", title="Test", rank=1, pdf_url=URL)
+    batch = supplement(flow.store, rid, old.id, request,
+                       search=lambda r,q: multi_search(r,q,lambda *args: [hit]))
+    selection = AcquisitionRequest(selections=[dict(batch_id=batch.id, source=hit.source, source_id=hit.source_id)])
+    data = Path("tests/fixtures/evidence/normal.pdf").read_bytes()
+    item = acquire(flow.store, rid, selection, transport=lambda *a, **kw: Response(data))[0]
+    run = import_acquired(flow, rid, item.id)
+    preview = ex.preview_replan(rid, old.id)
+    assert preview.questions == ["algorithm"]
+    child = ex.apply_replan(rid, old.id, preview.token)
+    for _ in child.steps:
+        child = ex.next(rid, child.id)
+    assert child.status == "completed"
+    assert child.total_usage.steps == 4
+    assert set(child.steps[-1].result.evidence_ids) <= {e.id for e in run.papers[0].evidence}
+    assert child.steps[-1].result.evidence_ids
+    assert ex.get(rid, old.id).status == "stale"

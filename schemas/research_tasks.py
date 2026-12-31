@@ -38,6 +38,7 @@ class TaskArtifact(Contract):
     status: Literal['quoted', 'proposal', 'needs_review', 'computed']
 
 class TaskResult(Contract):
+    bindings: dict[str, str] = Field(default_factory=dict)
     evidence_ids: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     summary: str
@@ -90,4 +91,5 @@ class ReplanPreview(Contract):
     source_sha256: str
     questions: list[str]
     unresolved: list[str]
+    invalidated: list[str] = Field(default_factory=list)
     reason: str

@@ -174,6 +174,6 @@ python -m evaluation.research_quality score examples/research-execution/results.
 
 ## P7 更新证据计划
 
-导入论文后，在 Research execution 选择原任务，点击 Preview updated evidence plan。系统对未核验或仍有缺口的子问题使用本地词项匹配，每题检查排名前三条引文的来源、页码和原文。这个预览不扣执行额度，不代表语义支持。此前已完整覆盖的问题不在本次扫描范围。
+导入论文后，在 Research execution 选择原任务，点击 Preview updated evidence plan。系统对未核验或仍有缺口的子问题使用本地词项匹配，每题检查排名前三条引文的来源、页码和原文。这个预览不扣执行额度，不代表语义支持。此前已完整覆盖的问题会复核原引文的来源 ID、文件哈希、页码、引文和页面文本。来源被删除、替换或旧任务缺少核验记录时，预览将列出需复查的问题。仍能匹配引文时可创建复核计划，否则保留为证据缺口。无关来源变化不触发该问题复查。
 
 有新匹配时可点击 Create linked evidence plan。新任务仅复查匹配到的子问题，采用证据模式，保留父任务并共享预算。创建后需另行执行。没有新匹配的问题仍在原任务预览中。确认前会重新检查快照，重复提交同一有效预览会返回原子计划。

@@ -168,6 +168,9 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
    <button type="button" disabled={busy||uncertain} onClick={()=>void showPreview()}>Preview updated evidence plan</button>
    {preview&&<aside className="research-notice">
     <p>{preview.reason}</p>
+    {Boolean(preview.invalidated?.length)&&<><h4>Prior evidence needs verification</h4>
+     <p>A source changed, was removed, or lacks a saved verification record.</p>
+     <ul>{preview.invalidated?.map(q=><li key={q}>{q}</li>)}</ul></>}
     {preview.questions.length>0&&<><h4>Questions to recheck</h4><ul>{preview.questions.map(q=><li key={q}>{q}</li>)}</ul>
      <p>Uses the shared budget. Creating the plan does not run it.</p>
      <button type="button" disabled={locked} onClick={()=>void action(()=>researchApi.applyReplan(runId,task.id,preview.token))}>Create linked evidence plan</button></>}
