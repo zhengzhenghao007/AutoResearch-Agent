@@ -75,7 +75,7 @@ def baseline_selection(run, limit=6):
     return result
 
 
-def evaluate(root: Path, repeats=3, work_dir=None):
+def evaluate(root: Path, repeats=3, work_dir=None, snapshot=None):
     from schemas.research_tasks import ResearchTaskCreate, TaskBudget
     from services.research_tasks import ResearchTaskExecutor
     from services.research_store import ResearchStore
@@ -83,13 +83,21 @@ def evaluate(root: Path, repeats=3, work_dir=None):
         raise ValueError('repeats must be positive')
     corpus_path = root / 'examples/conformal-prediction/outputs/run.json'
     sources_path = root / 'examples/conformal-prediction/sources.json'
+    cases = CASES
+    if snapshot:
+        corpus_path = snapshot / 'run.json'
+        sources_path = snapshot / 'sources.json'
     run = ResearchRun.model_validate_json(corpus_path.read_text(encoding='utf-8'))
     sources = json.loads(sources_path.read_text(encoding='utf-8'))
+    if snapshot:
+        cases = sources['cases']
+        if len(cases) != 1 or cases[0]['id'] != 'project':
+            raise ValueError('Expected one project question')
     registry = {e.id: e.model_dump() for p in run.papers for e in p.evidence}
     trials = []
     with tempfile.TemporaryDirectory(dir=work_dir) as scratch:
         for repeat in range(repeats):
-            for case in CASES:
+            for case in cases:
                 start = perf_counter()
                 selected = baseline_selection(run)
                 baseline = {'latency_seconds': perf_counter() - start, 'cost_usd': 0,
@@ -116,12 +124,12 @@ def evaluate(root: Path, repeats=3, work_dir=None):
                                             'selected': selected, 'metrics': measure_selection(run, selected, case['facets']),
                                             'task': task.model_dump(mode='json')}})
     signatures = {}
-    for case in CASES:
+    for case in cases:
         for method in ('baseline', 'executor'):
             values = [[e['id'] for e in t[method]['selected']] for t in trials if t['case_id'] == case['id']]
             signatures[f'{case["id"]}/{method}'] = all(v == values[0] for v in values)
     return {'schema_version': 1, 'command': 'python -m evaluation.evaluate_research_tasks --output examples/research-execution/results.json --repeats 3',
-            'provenance': {'corpus': str(corpus_path.relative_to(root)).replace('\\', '/'),
+            'provenance': {'corpus': 'run.json' if snapshot else str(corpus_path.relative_to(root)).replace('\\', '/'),
                            'corpus_sha256': text_sha256(corpus_path),
                            'sources_sha256': text_sha256(sources_path),
                            'text_hash_encoding': 'UTF-8 with LF newlines; original PDF hashes remain byte hashes', 'license': sources['license'], 'license_url': sources['license_url'],
@@ -130,8 +138,8 @@ def evaluate(root: Path, repeats=3, work_dir=None):
                            'papers': sources['papers']},
             'human_review': {'status': 'pending', 'semantic_support_rate': None, 'scientific_accuracy': None,
                              'rubric': ['Does each quote answer the question?', 'Are assumptions and limitations preserved?', 'Are cross-paper comparisons justified?', 'Which relevant evidence was omitted?']},
-            'cases': CASES, 'repeats': repeats, 'selection_identical_across_repeats': signatures, 'trials': trials,
-            'limitations': ['Purposive three-paper corpus; not a search-recall or scientific-validity benchmark.',
+            'cases': cases, 'repeats': repeats, 'selection_identical_across_repeats': signatures, 'trials': trials,
+            'limitations': ['Project snapshot; keyword coverage only.' if snapshot else 'Purposive three-paper corpus; not a search-recall or scientific-validity benchmark.',
                             'Whole-word facet coverage is a retrieval proxy; no expert relevance gold labels.',
                             'Baseline is bounded fixed method-category selection, not a model or complete workflow timing.',
                             'Executor latency includes planning, SQLite persistence and reload; baseline latency is selection only.',
@@ -171,9 +179,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--project-snapshot', action='store_true')
     args = parser.parse_args()
-    report = evaluate(Path(__file__).resolve().parents[1], args.repeats)
+    report = evaluate(Path(__file__).resolve().parents[1], args.repeats, snapshot=args.output.parent if args.project_snapshot else None)
     report['command'] = f'python -m evaluation.evaluate_research_tasks --output {args.output.as_posix()} --repeats {args.repeats}'
+    if args.project_snapshot:
+        report['command'] += ' --project-snapshot'
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     packet_path = args.output.with_name(args.output.stem + '-human-review.json')

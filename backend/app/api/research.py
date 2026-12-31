@@ -392,3 +392,8 @@ def submit_retrieval(run_id: str, request: ExperimentSubmission,
 def cancel_retrieval(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     invoke(lambda: ExperimentJobs(flow.store, run_id).cancel(attempt_id))
     return {'requested': True}
+
+
+@router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/blind-review')
+def retrieval_review(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: ExperimentJobs(flow.store, run_id).review(attempt_id))

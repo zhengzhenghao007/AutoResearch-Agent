@@ -236,8 +236,16 @@ lexical_delta 是子问题检索减去基线的关键词覆盖率。干扰词也
 
 ### P9 后台检索实验
 
-展开 Data & Figures → Retrieval experiments，选择 1 至 5 次重复并点击 Start comparison。当前使用固定三篇论文和五道题，不修改项目论文、观测或手稿。Paired keyword coverage 按题和轮次显示基线、Agent、百分点差及执行状态。关键词覆盖率不能替代人工证据审核。
+展开 Data & Figures → Retrieval experiments，选择 1 至 5 次重复并点击 Start comparison。默认示范使用固定三篇论文和五道题，不修改项目论文、观测或手稿。Paired keyword coverage 按题和轮次显示基线、Agent、百分点差及执行状态。关键词覆盖率不能替代人工证据审核。
 
 项目历史显示最近 50 次尝试。成功记录可用 Replay 按原配置复跑，保留父记录编号。输入变化显示 inputs_changed，输出不一致显示 mismatch。取消请求先进入 cancelling，后台停止后显示 cancelled。失败或超时均保留记录。
 
 每个存储根目录同时允许一项后台实验。任务由服务进程中的线程管理，状态保存在 retrieval-experiments/jobs.sqlite3。服务意外退出后不会自动续跑，查询或新建时会将启动超过 300 秒仍在运行或取消中的任务标记为 interrupted。
+
+### P9 项目证据快照与 P6 盲审
+
+在 Retrieval experiments 选择 Saved project evidence，输入一道问题和 1 至 6 个互不重复的英文单词，以逗号分隔。每个单词同时用于检索和覆盖率评价，存在偏向检索策略的风险。该指标只用于诊断。
+
+提交时冻结已保存的论文页文、证据、审核状态及校验所需的派生内容。快照随实验保存在本地，包含论文文本。复跑沿用题目和关键词，重新读取项目核对输入。发现变化后保留旧记录并提示 inputs_changed，需新建实验。
+
+成功后点击 Download blind review，下载前核对结果摘要。若没有引文则提示无法盲审。在 Reading & Evidence 导入 JSON，人工核验引文。包内隐藏检索方法，实际评分仍需独立审核者完成。

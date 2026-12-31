@@ -1,13 +1,15 @@
 """Project-scoped experiment jobs, isolated from research-record mutations."""
 from contextlib import closing, contextmanager
+import hashlib
 import json
+import re
 import sqlite3
 import threading
 import time
 from uuid import uuid4
 
-from pydantic import Field
-from schemas.research import Contract
+from pydantic import Field, model_validator
+from schemas.research import Contract, ResearchRun
 from schemas.experiment_run import ExperimentSpec
 from services import experiment_runner as runner
 
@@ -17,9 +19,23 @@ class Submission(Contract):
     repeats: int = Field(default=1, ge=1, le=5, strict=True)
 
 
+    question: str | None = Field(default=None, min_length=1, max_length=2000)
+    keywords: list[str] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def check_question(self):
+        if bool(self.question) != bool(self.keywords) or (self.parent and self.question):
+            raise ValueError("Provide both question and keywords for a new project experiment.")
+        if any(not re.fullmatch("[a-zA-Z]{1,64}", term) for term in self.keywords) or len(
+                set(term.lower() for term in self.keywords)) != len(self.keywords):
+            raise ValueError("Use distinct English keywords.")
+        return self
+
+
 class ExperimentJobs:
     def __init__(self, store, run_id):
         store.load(run_id)
+        self.store = store
         self.run_id = run_id
         self.base = store.root / "retrieval-experiments"
         self.base.mkdir(exist_ok=True)
@@ -52,22 +68,52 @@ class ExperimentJobs:
         with self.db() as db:
             self._recover(db)
             repeats = request.repeats
+            case = None
+            if request.question:
+                case = dict(id="project", question=request.question, subquestions=request.keywords,
+                            facets=[[term] for term in request.keywords])
             if request.parent:
                 parent = db.execute("SELECT * FROM attempts WHERE project=? AND id=?",
                                     (self.run_id, request.parent)).fetchone()
                 if not parent or parent["status"] not in ("completed", "reproduced"):
                     raise ValueError("Select a successful attempt in this project.")
                 repeats = parent["repeats"]
+                case = json.loads(parent["result"]).get("case")
+            project = None
+            if case:
+                run = self.store.load(self.run_id)
+                papers = run.papers
+                ids = [e.id for p in papers for e in p.evidence]
+                if not request.parent and (not ids or len(ids) != len(set(ids))):
+                    raise ValueError("Save evidence with unique IDs before starting.")
+                project = (ResearchRun(id=self.run_id, topic="Project snapshot", plan=[], papers=papers,
+                                       review=run.review, generated_claims=run.generated_claims,
+                                       artifacts=run.artifacts), case)
             if db.execute("SELECT 1 FROM attempts WHERE status IN ('running','cancelling')").fetchone():
                 raise ValueError("Another experiment is running. Refresh before retrying.")
-            db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,'running','{}')",
-                       (identity, self.run_id, request.parent, repeats, time.time()))
+            db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,'running',?)",
+                       (identity, self.run_id, request.parent, repeats, time.time(), json.dumps(dict(case=case))))
         try:
-            threading.Thread(target=self._run, args=(identity, request.parent, repeats), daemon=True).start()
+            threading.Thread(target=self._run, args=(identity, request.parent, repeats, project), daemon=True).start()
         except RuntimeError:
             self._finish(identity, "failed", {})
             raise ValueError("Unable to start experiment worker.")
         return identity
+
+    def review(self, identity):
+        from evaluation.research_quality import blind
+        with self.db() as db:
+            row = db.execute("SELECT status,result FROM attempts WHERE project=? AND id=?",
+                             (self.run_id, identity)).fetchone()
+        if not row or row["status"] not in ("completed", "reproduced"):
+            raise ValueError("Select a successful experiment.")
+        raw = (self.base / identity / "results.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != json.loads(row["result"]).get("raw_sha256"):
+            raise ValueError("Review unavailable. Run the comparison again.")
+        packet = blind(json.loads(raw))
+        if not packet["items"]:
+            raise ValueError("No quotations were selected for blind review.")
+        return packet
 
     def cancel(self, identity):
         with self.db() as db:
@@ -77,24 +123,26 @@ class ExperimentJobs:
 
     def _finish(self, identity, status, result):
         with self.db() as db:
-            row = db.execute("SELECT status FROM attempts WHERE id=?", (identity,)).fetchone()
+            row = db.execute("SELECT status,result FROM attempts WHERE id=?", (identity,)).fetchone()
             if row["status"] == "cancelling":
                 status, result = "cancelled", {}
             if row["status"] in ("running", "cancelling"):
+                result.update(json.loads(row["result"]))
                 db.execute("UPDATE attempts SET status=?,result=? WHERE id=?",
                            (status, json.dumps(result, allow_nan=False), identity))
 
-    def _run(self, identity, parent, repeats):
+    def _run(self, identity, parent, repeats, project):
         def cancelled():
             with self.db() as db:
                 return db.execute("SELECT status FROM attempts WHERE id=?", (identity,)).fetchone()[0] != "running"
         try:
             if parent:
-                record = runner.replay(self.base, parent, identity=identity, cancelled=cancelled)
+                record = runner.replay(self.base, parent, identity=identity, cancelled=cancelled, project=project)
             else:
                 record = runner.execute(self.base, ExperimentSpec(repeats=repeats),
-                                        identity=identity, cancelled=cancelled)
-            result = {k:record[k] for k in ("pairs", "output_hash", "finished") if k in record}
+                                        identity=identity, cancelled=cancelled, project=project)
+            result = {k:record[k] for k in ("pairs", "output_hash", "finished", "raw_sha256") if k in record}
+            result["corpus"] = record.get("inputs", {}).get("corpus")
             self._finish(identity, record["status"], result)
         except Exception:
             self._finish(identity, "failed", {})

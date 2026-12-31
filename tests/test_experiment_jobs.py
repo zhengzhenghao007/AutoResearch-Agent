@@ -63,3 +63,38 @@ def test_retrieval_routes(tmp_path, monkeypatch):
     identity = client.post(url, json={"repeats":2}).json()["id"]
     assert client.post(f"{url}/{identity}/cancel").is_success
     assert client.get(url).json()["items"][0]["status"] == "cancelling"
+
+
+def test_project_snapshot_review_and_drift(tmp_path, monkeypatch):
+    from services.experiment_runner import CORPUS
+    store = ResearchStore(tmp_path)
+    run = ResearchRun.model_validate_json(CORPUS.read_bytes())
+    store.save(run)
+    jobs = ExperimentJobs(store, run.id)
+    first = jobs.start(Submission(question="How is missing data handled?", keywords=["missing", "data"]))
+    result = wait(jobs)
+    if result["status"] == "failed":
+        folder = jobs.base / first
+        pytest.fail((folder / "manifest.json").read_text()[-400:] + (folder / "worker.log").read_text()[-650:])
+    assert result["status"] == "completed" and len(result["pairs"]) == 1
+    packet = jobs.review(first)
+    assert packet["items"] and "method" not in packet["items"][0]
+    assert packet["corpus_sha256"] == result["corpus"]
+    jobs.start(Submission(parent=first))
+    assert wait(jobs)["status"] == "reproduced"
+    run.papers[0].document.pages[0].text += " additional text"
+    store.save(run)
+    jobs.start(Submission(parent=first))
+    assert wait(jobs)["status"] == "inputs_changed"
+    assert jobs.review(first) == packet
+    with monkeypatch.context() as patch:
+        patch.setattr("evaluation.research_quality.blind", lambda report: {"items": []})
+        with pytest.raises(ValueError, match="No quotations"):
+            jobs.review(first)
+    (jobs.base / first / "results.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        jobs.review(first)
+    with pytest.raises(ValueError):
+        Submission(question="test", keywords=["test", "Test"])
+    with pytest.raises(ValueError):
+        Submission(question="test", keywords=["two words"])

@@ -18,3 +18,16 @@ it('loads on demand and replays the selected attempt',async()=>{
  fireEvent.click(screen.getByText('Replay'));
  await waitFor(()=>expect(researchApi.startRetrieval).toHaveBeenCalledWith('project',{parent:'abc'}));
 });
+
+it('submits a question and separate project keywords',async()=>{
+ vi.mocked(researchApi.retrievalHistory).mockResolvedValue({items:[]});
+ render(<RetrievalExperiments runId="p" readOnly={false}/>);
+ fireEvent.click(screen.getByText('Retrieval experiments'));
+ fireEvent.change(screen.getByLabelText('Corpus'),{target:{value:'project'}});
+ fireEvent.change(screen.getByLabelText('Research question'),{target:{value:'How is data handled?'}});
+ fireEvent.change(screen.getByLabelText('Keywords'),{target:{value:'missing, data'}});
+ fireEvent.click(screen.getByText('Start comparison'));
+ await waitFor(()=>expect(researchApi.startRetrieval).toHaveBeenCalledWith('p',{
+   repeats:1,question:'How is data handled?',keywords:['missing','data']
+ }));
+});

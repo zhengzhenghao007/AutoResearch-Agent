@@ -29,11 +29,15 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def inputs(spec):
+def inputs(spec, snapshot=None):
     files = [ROOT / "evaluation/evaluate_research_tasks.py", *ROOT.glob("services/*.py"),
              *ROOT.glob("schemas/*.py"), *ROOT.glob("requirements*.txt")]
-    return dict(config=spec.model_dump(), corpus=text_sha256(CORPUS), sources=text_sha256(SOURCES),
-                cases=digest(CASES), code=digest({f.relative_to(ROOT).as_posix():text_sha256(f) for f in files}),
+    corpus, sources, cases = CORPUS, SOURCES, CASES
+    if snapshot:
+        corpus, sources = snapshot / 'run.json', snapshot / 'sources.json'
+        cases = json.loads(sources.read_bytes())['cases']
+    return dict(config=spec.model_dump(), corpus=text_sha256(corpus), sources=text_sha256(sources),
+                cases=digest(cases), code=digest({f.relative_to(ROOT).as_posix():text_sha256(f) for f in files}),
                 packages={d.metadata["Name"]:d.version for d in distributions() if d.metadata["Name"]},
                 python=platform.python_version(), platform=platform.platform())
 
@@ -45,6 +49,8 @@ def _worker(folder, spec, cancelled=None):
     with (folder / "worker.log").open("xb") as log:
         command = [sys.executable, "-m", "evaluation.evaluate_research_tasks",
                    "--output", str(folder / "results.json"), "--repeats", str(spec.repeats)]
+        if (folder / 'run.json').exists():
+            command.append('--project-snapshot')
         if cancelled and cancelled():
             raise CancelledError()
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -65,13 +71,13 @@ def _worker(folder, spec, cancelled=None):
                     proc.wait()
 
 
-def normalize(report, spec, binding):
+def normalize(report, spec, binding, corpus=CORPUS):
     provenance = report["provenance"]
     if (provenance["corpus_sha256"] != binding["corpus"] or
-            provenance["sources_sha256"] != binding["sources"] or report["cases"] != CASES):
+            provenance["sources_sha256"] != binding["sources"] or digest(report["cases"]) != binding["cases"]):
         raise ValueError("Experiment inputs changed")
-    run = ResearchRun.model_validate_json(CORPUS.read_bytes())
-    expected = {(c["id"], i):c for c in CASES for i in range(1, spec.repeats+1)}
+    run = ResearchRun.model_validate_json(corpus.read_bytes())
+    expected = {(c["id"], i):c for c in report["cases"] for i in range(1, spec.repeats+1)}
     pairs = []
     for trial in report["trials"]:
         key = trial["case_id"], trial["repeat"]
@@ -100,7 +106,7 @@ def _save(folder, record):
     tmp.replace(folder / "manifest.json")
 
 
-def execute(base, spec, *, previous=None, identity=None, cancelled=None):
+def execute(base, spec, *, previous=None, identity=None, cancelled=None, project=None):
     spec = ExperimentSpec.model_validate(spec)
     identity = identity or uuid4().hex
     if not re.fullmatch("[a-f0-9]{32}", identity):
@@ -116,7 +122,13 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None):
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, timeout=5, text=True, stderr=subprocess.DEVNULL).strip()
         except (OSError, subprocess.SubprocessError):
             record["git_head"] = None
-        binding = inputs(spec)
+        if project:
+            run, case = project
+            (folder / 'run.json').write_bytes(run.model_dump_json().encode())
+            sources = dict(license='unknown', license_url=None, cases=[case],
+                           papers=[p.document.source.id for p in run.papers])
+            (folder / 'sources.json').write_bytes(json.dumps(sources).encode())
+        binding = inputs(spec, folder) if project else inputs(spec)
         record["inputs"] = binding
         if previous and binding != previous["inputs"]:
             record["status"] = "inputs_changed"
@@ -128,8 +140,8 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None):
             if sum(f.stat().st_size for f in folder.iterdir()) > MAX_BYTES:
                 raise ValueError("Output exceeds 32 MiB")
             raw = (folder / "results.json").read_bytes()
-            pairs = normalize(json.loads(raw), spec, binding)
-            if inputs(spec) != binding:
+            pairs = normalize(json.loads(raw), spec, binding, folder / 'run.json' if project else CORPUS)
+            if (inputs(spec, folder) if project else inputs(spec)) != binding:
                 raise ValueError("Inputs changed during execution")
             output = digest(pairs)
             status = "completed"
@@ -152,7 +164,7 @@ def execute(base, spec, *, previous=None, identity=None, cancelled=None):
     return record
 
 
-def replay(base, attempt, *, identity=None, cancelled=None):
+def replay(base, attempt, *, identity=None, cancelled=None, project=None):
     if not re.fullmatch("[a-f0-9]{32}", attempt):
         raise ValueError("Invalid attempt identifier")
     folder = Path(base) / attempt
@@ -162,7 +174,7 @@ def replay(base, attempt, *, identity=None, cancelled=None):
     raw = (folder / "results.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != prior["raw_sha256"] or digest(prior["pairs"]) != prior["output_hash"]:
         raise ValueError("Prior result integrity check failed")
-    return execute(base, ExperimentSpec.model_validate(prior["inputs"]["config"]), previous=prior, identity=identity, cancelled=cancelled)
+    return execute(base, ExperimentSpec.model_validate(prior["inputs"]["config"]), previous=prior, identity=identity, cancelled=cancelled, project=project)
 
 
 def main():
