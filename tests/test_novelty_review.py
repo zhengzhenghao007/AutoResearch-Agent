@@ -59,6 +59,8 @@ def test_local_api(tmp_path):
                     evidence_id=paper["fields"]["method"]["id"], field="method", verdict="difference", note="Design differs")
         saved = client.post(url, json=body)
         assert saved.status_code == 200
+        updated = client.post(path, json=report["proposal"]).json()
+        assert updated["gaps"]["method"]["status"] == "hypothesis"
         assert client.get(url).json()["items"][0]["note"] == "Design differs"
     finally:
         app.dependency_overrides.pop(get_workflow)
@@ -88,3 +90,29 @@ def test_alias_snapshot_and_counterexample(tmp_path):
     assert history(store, run.id)[0]["stale"]
     with pytest.raises(ValueError):
         save_annotation(store, run.id, a)
+
+
+def test_gap_report_requires_current_evidence_and_preserves_disagreement(tmp_path):
+    from services.novelty_review import Annotation, save_annotation, gap_report
+    from services.research_store import ResearchStore
+    store = ResearchStore(tmp_path)
+    run = corpus()
+    store.save(run)
+    proposal = Proposal(method="conformal prediction", dataset="xyzunknown")
+    report = gap_report(store, run.id, proposal)
+    assert report["gaps"]["dataset"]["status"] == "no_match"
+    assert report["gaps"]["method"]["status"] == "needs_review"
+    paper = report["papers"][0]
+    hit = paper["fields"]["method"]
+    for verdict, expected in [("difference","hypothesis"),("overlap","conflict"),("counterexample","counterexample")]:
+        note = Annotation(proposal=proposal, snapshot=report["snapshot"], field="method",
+                          source_id=paper["source_id"], evidence_id=hit["id"], verdict=verdict, note="Check scope")
+        save_annotation(store, run.id, note)
+        gap = gap_report(store, run.id, proposal)["gaps"]["method"]
+        assert gap["status"] == expected
+        assert gap["references"][0]["evidence_id"] == hit["id"]
+    assert len(gap["references"]) == 3
+    assert gap_report(store, run.id, Proposal(method="conformal prediction"))["gaps"]["method"]["status"] == "needs_review"
+    run.papers[0].document.source.sha256 = "a"*64
+    store.save(run)
+    assert gap_report(store, run.id, proposal)["gaps"]["method"]["references"] == []

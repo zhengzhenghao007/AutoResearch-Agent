@@ -116,3 +116,57 @@ def history(store, run_id):
     with closing(_database(store)) as db:
         rows = db.execute("SELECT data FROM notes WHERE run_id=? ORDER BY rowid DESC LIMIT 50", (run_id,))
         return [dict(item, stale=item["snapshot"] != snapshot) for item in map(lambda r: json.loads(r[0]), rows)]
+
+
+DIRECTIONS = {
+    "insufficient": "Add readable full texts and verify their quotations before comparing.",
+    "no_match": "Try alternative terms and search other databases. A missing match is not a research gap.",
+    "needs_review": "Read the matched passages and record whether the proposed contribution differs.",
+    "uncertain": "Check the full methods and assumptions before deciding whether these studies are comparable.",
+    "overlap": "Cite the earlier work and narrow the contribution to a specific change or replication.",
+    "hypothesis": "Test the proposed difference against the cited baseline under the same conditions.",
+    "conflict": "Reconcile the overlap and difference notes. Separate changes in scope from changes in method.",
+    "counterexample": "Check the counterexample first. Restrict or withdraw the claim if the same conditions apply.",
+}
+
+
+def _assessment(verdicts, matched, searched):
+    if not searched:
+        return "insufficient"
+    if not matched:
+        return "no_match"
+    if "counterexample" in verdicts:
+        return "counterexample"
+    if {"overlap", "difference"} <= verdicts:
+        return "conflict"
+    if "overlap" in verdicts:
+        return "overlap"
+    if "uncertain" in verdicts:
+        return "uncertain"
+    return "hypothesis" if "difference" in verdicts else "needs_review"
+
+
+def gap_report(store, run_id, proposal):
+    """Only use notes that still bind to the exact proposal and displayed passage."""
+    report = review(store.load(run_id), proposal)
+    fields = {k: v for k, v in proposal.model_dump(exclude={"aliases"}).items() if v}
+    matches = {(paper["source_id"], key, hit["id"]): hit for paper in report["papers"]
+               for key, hit in paper["fields"].items() if hit}
+    refs = {k: [] for k in fields}
+    with closing(_database(store)) as db:
+        for (data,) in db.execute("SELECT data FROM notes WHERE run_id=? ORDER BY rowid DESC", (run_id,)):
+            note = json.loads(data)
+            if note["snapshot"] != report["snapshot"] or note["proposal"] != proposal.model_dump():
+                continue
+            key = note["source_id"], note["field"], note["evidence_id"]
+            if key not in matches or matches[key] != note["passage"]:
+                continue
+            refs[note["field"]].append({k: note[k] for k in
+                ("source_id", "evidence_id", "verdict", "note", "saved_at")})
+    gaps = {}
+    for field, value in fields.items():
+        matched = sum(k == field for _, k, _ in matches)
+        status = _assessment({r["verdict"] for r in refs[field]}, matched, report["searched"])
+        gaps[field] = dict(proposed=value, status=status, direction=DIRECTIONS[status],
+                           matched=matched, references=refs[field])
+    return dict(report, gaps=gaps)

@@ -199,3 +199,9 @@ Compare → Find similar work 中先搜索本地材料，再展开 External prio
 每库仅取首批最多五条。结果按库标示 Metadata only、No results、Failed 或 Outcome unknown。最后一项表示尚未收到完整结果或请求中断，应先查看历史。任何一种结果均不能证明首创。Load prior-work searches 显示本记录查新批次和来源过期提示。Library 的已保存检索可继续用于候选核查与全文获取。
 
 查新沿用 metadata_searches.sqlite3 的项目批次限额和数据源冷却期，与普通文献搜索共享。外部查新独立于 P7 任务补检，不会自动运行。
+
+## P8 研究缺口和方向建议
+
+在 Compare → Find similar work 输入提案并搜索本地论文。Research gaps and next steps 按填写的维度列出匹配数、人工判断和下一步建议。点击论文标题与页码回查原文。保存新判断后，旧摘要和下载入口会隐藏，点击 Refresh research gaps 重新计算。Download gap report (JSON) 导出本次提案、来源快照、检索范围、引文、人工理由与建议。
+
+当前规则仅使用本次展示的最多十篇本地候选。只有提案（含别名）、来源快照、维度、论文、引文编号与引文内容全部匹配的历史判断才参与汇总。不合并外部元数据。反例优先提示核对；重合与差异同时存在时提示处理分歧；单独的差异判断只产生待检验假设。未命中、材料不足、未审核均不构成原创性证据。判断条数不是独立评审人数。

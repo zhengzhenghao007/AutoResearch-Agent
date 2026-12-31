@@ -20,6 +20,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
   catch(e){setError(e instanceof Error?e.message:'Unable to load history.');}
   finally{setBusy(false);}
  }
+ const [outdated,setOutdated]=useState(false);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  async function search(){
@@ -27,7 +28,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
   try{
    const result=await researchApi.noveltyReview(runId,query);
    if(result.run_id!==runId)throw Error('Report belongs to another project.');
-   setReport(result);
+   setReport(result);setOutdated(false);
   }catch(e){setError(e instanceof Error?e.message:'Local search failed.');}
   finally{setBusy(false);}
  }
@@ -54,6 +55,8 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
   {report&&<>
    <p role="status">{report.status==='insufficient'?'No usable evidence to search.':report.status==='no_match'?'No matching terms in the available quotations.':`Showing ${report.papers.length} of ${report.total} matching papers.`} Novelty remains unverified.</p>
    <p className="research-meta">{report.searched} searched · {report.excluded.length} excluded · {report.partial.length} truncated or OCR · {report.duplicates} duplicates grouped</p>
+   {outdated?<p role="status">Comparison saved. <button type="button" onClick={()=>void search()}>Refresh research gaps</button></p>:
+    report.gaps&&<GapSummary report={report} onEvidence={onEvidence}/>}
    {report.papers.map(p=><article key={p.source_id}>
     <h4>{p.title}</h4>
     {report.partial.includes(p.source_id)&&<p>Partial or OCR text. Check the original PDF.</p>}
@@ -62,7 +65,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
      return <div key={k}><strong>{labels[k]}</strong>
       {hit?<blockquote className="research-evidence"><p>{hit.quote}</p>
        <footer>Matched {hit.matched_query} · Shared terms · {hit.terms.join(', ')} <button type="button" onClick={()=>onEvidence(hit.id,p.source_id)}>Inspect page {hit.page}</button></footer>
-       {!readOnly&&<Annotation runId={runId} data={{snapshot:report.snapshot,proposal:query,field:k,evidence_id:hit.id,source_id:p.source_id}}/>}
+       {!readOnly&&<Annotation onSaved={()=>setOutdated(true)} runId={runId} data={{snapshot:report.snapshot,proposal:query,field:k,evidence_id:hit.id,source_id:p.source_id}}/>}
       </blockquote>:<p>No matching quotation</p>}
      </div>;
     })}
@@ -71,7 +74,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
  </details>;
 }
 
-function Annotation({runId,data}:{runId:string;data:Omit<ComparisonNote,'verdict'|'note'>}){
+function Annotation({runId,data,onSaved}:{onSaved:()=>void;runId:string;data:Omit<ComparisonNote,'verdict'|'note'>}){
  const [verdict,setVerdict]=useState<ComparisonNote['verdict']>('uncertain');
  const [note,setNote]=useState('');
  const [message,setMessage]=useState('');
@@ -80,7 +83,7 @@ function Annotation({runId,data}:{runId:string;data:Omit<ComparisonNote,'verdict
   setSaving(true);setMessage('');
   try{
    await researchApi.saveNoveltyNote(runId,{...data,verdict,note:note.trim()});
-   setNote('');setMessage('Saved. Load comparison history to review.');
+   onSaved();setNote('');setMessage('Saved. Load comparison history to review.');
   }catch(e){setMessage(e instanceof Error?e.message:'Unable to save.');}
   finally{setSaving(false);}
  }
@@ -94,4 +97,39 @@ function Annotation({runId,data}:{runId:string;data:Omit<ComparisonNote,'verdict
   </fieldset>
   {message&&<p role="status">{message}</p>}
  </details>;
+}
+
+const gapLabels={
+ insufficient:'Insufficient evidence',no_match:'No local match',needs_review:'Awaiting assessment',
+ uncertain:'Uncertain',overlap:'Reported overlap',hypothesis:'Difference to test',
+ conflict:'Conflicting assessments',counterexample:'Reported counterexample'
+};
+function GapSummary({report,onEvidence}:{report:NoveltyReport;onEvidence:(id:string,source:string)=>void}){
+ function download(){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+  const anchor=document.createElement('a');
+  anchor.href=url;anchor.download='research-gaps.json';anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
+ return <section aria-label="Research gaps">
+  <h4>Research gaps and next steps</h4>
+  <p className="research-meta">Based on the displayed local matches and saved assessments for this proposal. External metadata is excluded. A suggested difference still needs testing.</p>
+  {dimensions.map(k=>{
+   const gap=report.gaps?.[k];
+   if(!gap)return null;
+   return <article key={k}>
+    <strong>{labels[k]} · {gapLabels[gap.status]}</strong>
+    <p>{gap.proposed}</p><p>{gap.direction}</p>
+    <small>{gap.matched} matching papers · {gap.references.length} saved assessments</small>
+    {gap.references.map((ref,i)=>{
+     const paper=report.papers.find(p=>p.source_id===ref.source_id);
+     const hit=paper?.fields[k];
+     if(!paper||!hit||hit.id!==ref.evidence_id)return null;
+     return <div key={i}><p>{ref.verdict} · {ref.note}</p>
+      <button type="button" onClick={()=>onEvidence(hit.id,paper.source_id)}>{paper.title} · p. {hit.page}</button></div>;
+    })}
+   </article>;
+  })}
+  <button type="button" onClick={download}>Download gap report (JSON)</button>
+ </section>;
 }
