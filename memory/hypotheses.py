@@ -45,7 +45,7 @@ def database(store):
     return db
 
 
-def validate_comparison(store, run_id, plan):
+def validate_comparison(store, run_id, plan, *, report=None):
     if plan.binding:
         binding = plan.binding
         ds = next((d for d in store.load(run_id).experiments if d.id == binding.dataset_id), None)
@@ -55,7 +55,8 @@ def validate_comparison(store, run_id, plan):
         a, b = binding.proposed, binding.baseline
         if a == b or not units.get(a) or units[a] != units.get(b):
             raise ValueError("Bind distinct columns with the same declared unit.")
-    report = gap_report(store, run_id, plan.proposal)
+    if report is None:
+        report = gap_report(store, run_id, plan.proposal)
     gaps = report["gaps"]
     if report["snapshot"] != plan.snapshot or gaps.get("method", {}).get("status") != "hypothesis":
         raise ValueError("Refresh the method comparison before saving.")

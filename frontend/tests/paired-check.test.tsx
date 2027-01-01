@@ -5,6 +5,8 @@ import {researchApi} from '@/lib/research-api';
 import PairedCheck from '@/components/PairedCheck';
 
 vi.mock('@/lib/research-api',()=>({researchApi:{
+ createFeedbackTask:vi.fn(async()=>({run_id:'r',question:'Review assumptions',status:'ready',usage:{steps:0},budget:{max_steps:2}})),
+ planFeedback:vi.fn(async(run_id:string,revision:number)=>({run_id,revision,action:'bind',references:[],reason:'Bind inputs'})),
  saveHypothesis:vi.fn(async()=>({revision:8})),replayPairs:vi.fn(),experiments:vi.fn(async()=>({datasets:[{title:'trial',dataset_id:'d',sample_count:2,columns:[{name:'new',unit:'ms'},{name:'old',unit:'ms'}]}]})),
  pairedHistory:vi.fn(async()=>({items:[]})),
  checkPairs:vi.fn(async()=>({id:'x',status:'met',pairing:{dataset_id:'d',proposed:'new',baseline:'old'},gain:'2',unit:'ms'}))
@@ -110,4 +112,56 @@ test('binds a new revision without running, then locks the paired columns',async
  expect(screen.getByLabelText('Proposed column')).toBeDisabled();
  expect(screen.getByLabelText('Baseline column')).toBeDisabled();
  expect(screen.getByText('Calculate and replay')).toBeDisabled();
+});
+
+test('feedback opens contrary evidence without starting another experiment',async()=>{
+ vi.clearAllMocks();
+ const open=vi.fn();
+ vi.mocked(researchApi.planFeedback).mockResolvedValueOnce({run_id:'r',revision:5,action:'review',check_id:'check',
+  reason:'Review contrary evidence',scientific_validation:'not_assessed',
+  references:[{field:'method',verdict:'counterexample',note:'Prior work',source_id:'s',evidence_id:'e',saved_at:'today'}]});
+ render(<PairedCheck runId="r" revision={5} plan={plan} locked onEvidence={open}/>);
+ await userEvent.click(screen.getByText('Paired observation check'));
+ await userEvent.click(screen.getByText('Load observations and checks'));
+ await userEvent.click(await screen.findByText('Inspect source'));
+ expect(open).toHaveBeenCalledWith('e','s');
+ expect(researchApi.checkPairs).not.toHaveBeenCalled();
+});
+
+test('only explicit confirmation creates a bounded follow-up',async()=>{
+ vi.clearAllMocks();
+ const user=userEvent.setup();
+ vi.mocked(researchApi.planFeedback).mockResolvedValueOnce({run_id:'r',revision:5,action:'revise',check_id:'check',
+  reason:'Inspect assumptions',scientific_validation:'not_assessed',references:[],
+  followup:{token:'current',questions:['Check limitations'],source_sha256:'hash',budget:{max_steps:4,max_seconds:30,max_evidence:6}}});
+ render(<PairedCheck runId="r" revision={5} plan={plan} locked={false}/>);
+ await user.click(screen.getByText('Paired observation check'));
+ await user.click(screen.getByText('Load observations and checks'));
+ await user.selectOptions(await screen.findByLabelText('Step limit'),'2');
+ expect(researchApi.createFeedbackTask).not.toHaveBeenCalled();
+ const confirm=screen.getByText('Confirm and create local task');
+ await user.click(confirm);
+ expect(researchApi.createFeedbackTask).toHaveBeenCalledWith('r',5,'current',2);
+ expect(await screen.findByText(/Linked task: Review assumptions/)).toBeTruthy();
+ expect(confirm).toBeDisabled();
+ expect(researchApi.checkPairs).not.toHaveBeenCalled();
+});
+
+test('linked review distinguishes checked quotes from unfinished questions',async()=>{
+ const open=vi.fn();
+ vi.mocked(researchApi.planFeedback).mockResolvedValueOnce({run_id:'r',revision:5,action:'revise',check_id:'check',
+  reason:'Inspect assumptions',scientific_validation:'not_assessed',references:[],
+  followup:{token:'current',questions:['Check limitations'],source_sha256:'hash',budget:{max_steps:4,max_seconds:30,max_evidence:6}},
+  linked_review:{task_id:'t',status:'budget_exhausted',remaining_steps:0,action:'increase_budget',reason:'Review limits',
+   stop_reason:'Budget spent',gaps:['Missing comparison'],questions:[
+    {question:'Limits',checked:true,references:[{id:'e',source_id:'s',page:3,quote:'Example'}]},
+    {question:'Comparison',checked:false,references:[]}]}});
+ render(<PairedCheck runId="r" revision={5} plan={plan} locked={false} onEvidence={open}/>);
+ await userEvent.click(screen.getByText('Paired observation check'));
+ await userEvent.click(screen.getByText('Load observations and checks'));
+ await userEvent.click(await screen.findByText('Inspect page 3'));
+ expect(open).toHaveBeenCalledWith('e','s');
+ expect(screen.getByText('Source check pending')).toBeTruthy();
+ expect(screen.getByText('Gap · Missing comparison')).toBeTruthy();
+ expect(screen.queryByText('Confirm and create local task')).toBeNull();
 });

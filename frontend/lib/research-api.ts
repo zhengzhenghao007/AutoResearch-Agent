@@ -5,7 +5,7 @@ import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
 import type {LiteraturePacket} from '@/types/literature-packet';
 import type {PriorWorkResult,SearchBatch,SearchProvider} from '@/types/metadata-search';
-import type {NoveltyReport,Pairing,PairedResult,HypothesisPlan,HypothesisVersion,Proposal,ComparisonNote,SavedNote} from '@/types/novelty';
+import type {NoveltyReport,PlanFeedback,Pairing,PairedResult,HypothesisPlan,HypothesisVersion,Proposal,ComparisonNote,SavedNote} from '@/types/novelty';
 import type {InvestigationReport} from '@/types/research-investigation';
 import type {ManuscriptState,ManuscriptRevisionRequest,ManuscriptExport} from '@/types/manuscript';
 import type {PaperQuickRead} from '@/types/paper-quick-read';
@@ -108,6 +108,8 @@ export const researchApi = {
  pairedHistory:(id:string,rev:number)=>request<{items:PairedResult[]}>(`/runs/${encodeURIComponent(id)}/hypotheses/${rev}/paired`),
  checkPairs:(id:string,rev:number,pairing:Pairing)=>request<PairedResult>(`/runs/${encodeURIComponent(id)}/hypotheses/${rev}/paired`,json(pairing)),
  saveHypothesis:(id:string,plan:HypothesisPlan)=>request<HypothesisVersion>(`/runs/${encodeURIComponent(id)}/hypotheses`,json(plan)),
+ createFeedbackTask:(id:string,revision:number,token:string,max_steps:number)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/hypotheses/${revision}/feedback/task`,json({token,max_steps,approved:true})),
+ planFeedback:(id:string,revision:number)=>request<PlanFeedback>(`/runs/${encodeURIComponent(id)}/hypotheses/${revision}/feedback`),
  hypothesisHistory:(id:string)=>request<{items:HypothesisVersion[]}>(`/runs/${encodeURIComponent(id)}/hypotheses`),
  noveltyReview:(id:string,proposal:Proposal)=>request<NoveltyReport>(`/runs/${encodeURIComponent(id)}/novelty-review`,json(proposal)),
  investigation: (id:string, sourceIds:string[]) => request<InvestigationReport>(`/runs/${encodeURIComponent(id)}/investigation`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_ids:sourceIds})}),

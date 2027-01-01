@@ -4,7 +4,7 @@ from services.search_history import search_and_save, search_history
 from schemas.research_investigation import InvestigationRequest
 from services.research_investigation import build_investigation
 from services.experiment_jobs import ComparisonRequest, ExperimentJobs, Submission as ExperimentSubmission
-from memory import hypotheses, paired
+from memory import feedback, hypotheses, paired
 from services.novelty_search import ExternalQuery, search_external, saved_external
 from services.novelty_review import Annotation as NoveltyAnnotation, Proposal, gap_report, save_annotation, history as novelty_history
 """Local evidence workspace API. Existing /api/papers contracts stay intact."""
@@ -499,3 +499,14 @@ def paired_history(run_id: str, revision: int, flow: Annotated[EvidenceWorkflow,
 def replay_paired_check(run_id: str, revision: int, attempt: str,
                         flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: paired.replay(flow.store, run_id, revision, attempt))
+
+
+@router.get('/runs/{run_id}/hypotheses/{revision}/feedback')
+def hypothesis_feedback(run_id: str, revision: int, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: feedback.feedback(flow.store, run_id, revision))
+
+
+@router.post('/runs/{run_id}/hypotheses/{revision}/feedback/task')
+def feedback_task(run_id: str, revision: int, request: feedback.Confirmation,
+                  flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: feedback.follow_up(flow.store, run_id, revision, request))

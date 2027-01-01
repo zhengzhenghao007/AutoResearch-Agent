@@ -45,7 +45,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
    <button type="button" disabled={!dimensions.some(k=>proposal[k]?.trim())} onClick={()=>void search()}>{busy?'Checking quotations…':'Search saved papers'}</button>
   </fieldset>
   <button type="button" disabled={busy} onClick={()=>void history()}>Load comparison history</button>
-  <HypothesisHistory readOnly={readOnly} key={runId} runId={runId}/>
+  <HypothesisHistory onEvidence={onEvidence} readOnly={readOnly} key={runId} runId={runId}/>
   <PriorWorkSearch key={report?.snapshot??"idle"} runId={runId} snapshot={report?.snapshot} initial={proposal.method||proposal.problem||""} readOnly={readOnly}/>
   {loaded&&<details open><summary>Recent comparisons ({notes.length})</summary>
    {notes.map((n,i)=><article key={i}><h4>{n.title} · {n.verdict}</h4>

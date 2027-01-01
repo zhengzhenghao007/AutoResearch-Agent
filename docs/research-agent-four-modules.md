@@ -478,3 +478,30 @@ Improvement statistic 默认为配对改善量均值。也可选择 Median of pa
 保存和执行都校验当前项目的数据集 SHA-256、标题、两个列名和相同的已声明单位。绑定版本不得改用同名的另一份数据或颠倒列顺序。要比较其他数据，回到未绑定计划，另存新版本。未绑定的直接计算标记为探索性分析。
 
 POST hypotheses 中的可选 binding 对象包含 dataset_id、proposed 和 baseline。检查报告与快照复跑报告中的 registered_binding 来自当时保存的计划。旧快照不补写。版本绑定仅记录输入选择，不证明数据采集、样本配对和实验设计正确。
+
+
+## P14 实验反馈首版
+
+在 Test plan history 打开 Paired observation check，加载历史、计算或复跑后查看 Next step。GET /api/research/runs/{run_id}/hypotheses/{revision}/feedback 按当前项目和计划版本读取记录，不会创建新实验、修改旧计划或联网。加载失败时重新加载历史即可。
+
+- refresh 表示来源快照、已审核比较或观测绑定需要重新核对。review 表示存在反例或冲突，点击 Inspect source 核实原文和适用条件。
+- bind 提示将探索性数据绑定到新版本，run 提示进行第一次配对检查。历史复跑不作为新观测，check_id 指向最近的原始检查。
+- inspect 提示检查失败、复算异常、输入不符或相同输入的结果冲突。collect 表示缺失配对，补齐观测后需重新绑定。
+- replicate 表示本批达到阈值，建议使用独立数据复验。revise 表示本批未达到阈值，需复查假设及反例。二者均不表示通过科学验证。
+
+建议只反映查询时已保存的资料。系统不会自动执行下一步。
+
+
+### P14 确认后创建本地核查任务
+
+仅 replicate 和 revise 建议显示 Local evidence review。核对两个子问题后选择 1 至 4 步，点击 Confirm and create local task。默认限制 4 步、30 秒、6 段引文。每个子问题包含检索与核查两步，较小预算可能在核查前停止。到 Research assistant 点击 Refresh task，选择对应计划后再执行。刷新列表保留原选择。
+
+POST /api/research/runs/{run_id}/hypotheses/{revision}/feedback/task 需要当前反馈返回的 token、approved=true 和可选 max_steps。服务端重新计算建议，拒绝过期确认。项目、计划版本和建议类型相同时，重复提交复用原任务及其预算、检查点和终止状态。重新计算得到相同建议时，原任务仍保留首次检查编号。调整已有任务的预算须使用任务工作台。
+
+这里只创建本地证据检索计划，不自动运行、联网、修改假设或生成新观测。复验准备只能查找复验依据，独立实验仍需另外完成。
+
+### P14 核查结果回传
+
+执行核查后，在原假设版本点击 Load observations and checks。反馈接口的 linked_review 按项目、版本和建议类型读取已保存的任务，展示决策器建议、剩余步数、停止原因和证据缺口。已有任务隐藏创建入口。刷新不会推进任务或追加实验记录。
+
+每个子问题区分待核查、核查后无可用引文和已核对原文。只有完成来源检查且快照一致的引文才可回看。页码与原文匹配后，仍需人工判断引文是否支持假设。出现反例、冲突或来源变化时优先处理这些问题。

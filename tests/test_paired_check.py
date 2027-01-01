@@ -2,7 +2,7 @@ import json
 import subprocess
 
 import pytest
-from memory import hypotheses, paired
+from memory import feedback, hypotheses, paired
 from memory.paired_worker import compare
 from services.experiments import import_experiment
 from services.novelty_review import Annotation, Proposal, review, save_annotation
@@ -81,7 +81,16 @@ def test_pairing(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="mapping differs"):
             paired.execute(store, rid, 4, mapping.model_copy(update=changes))
     assert not paired.history(store, rid, 4)
+    assert feedback.feedback(store, rid, 4)["action"] == "run"
+    assert feedback.feedback(store, rid, 3)["action"] == "bind"
     check = paired.execute(store, rid, 4, mapping)
+    for status, expected in [("unresolved","collect"), ("failed","inspect"), ("mismatch","inspect")]:
+        assert feedback.assess(bound, [dict(check, status=status)])[0] == expected
+    assert feedback.assess(bound, [dict(check, status="not_met", gain="1/2")])[0] == "revise"
+    assert feedback.assess(bound, [dict(check, gain="1/2")])[0] == "inspect"
+    assert feedback.assess(bound, [dict(check, gain="3"), check])[0] == "inspect"
+    assert feedback.assess(bound, [dict(replay_of=check["id"], status="failed"), check])[0] == "inspect"
+    assert feedback.assess(bound, [dict(check, registered_template=None)])[0] == "inspect"
     assert check["registered_binding"] == binding.model_dump()
     assert paired.replay(store, rid, 4, check["id"])["registered_binding"] == binding.model_dump()
     assert legacy["registered_binding"] is None
@@ -94,6 +103,51 @@ def test_pairing(tmp_path, monkeypatch):
     app.include_router(research.router)
     app.dependency_overrides[research.get_workflow] = lambda: EvidenceWorkflow(store=store)
     with TestClient(app) as client:
+        url = f"/api/research/runs/{rid}/hypotheses/4/feedback"
+        advice = client.get(url).json()
+        assert advice["action"] == "replicate" and advice["check_id"] == check["id"]
+        assert client.get(url).json() == advice
+        endpoint = url + "/task"
+        submission = dict(token=advice["followup"]["token"], approved=True, max_steps=1)
+        assert client.post(endpoint, json=dict(submission, approved=False)).status_code == 400
+        assert client.post(endpoint, json=dict(submission, approved=1)).status_code == 422
+        assert client.post(endpoint, json=dict(submission, max_steps=5)).status_code == 422
+        assert client.post(endpoint, json=dict(submission, token="0"*64)).status_code == 400
+        task = client.post(endpoint, json=submission).json()
+        assert task["status"] == "ready" and task["usage"]["steps"] == 0
+        assert task["budget"]["max_steps"] == 1
+        assert [q["question"] for q in task["subquestions"]] == advice["followup"]["questions"]
+        executor = feedback.ResearchTaskExecutor(store)
+        executor.next(rid, task["id"])
+        resumed = feedback.ResearchTaskExecutor(store).next(rid, task["id"])
+        assert resumed.status == "budget_exhausted"
+        linked = client.get(url).json()["linked_review"]
+        assert linked["task_id"] == task["id"] and linked["remaining_steps"] == 0
+        assert linked["action"] == "increase_budget" and linked["stop_reason"]
+        assert all(not q["checked"] and not q["references"] for q in linked["questions"])
+        duplicate = client.post(endpoint, json=dict(submission, max_steps=4)).json()
+        assert duplicate["id"] == task["id"] and duplicate["budget"]["max_steps"] == 1
+        assert duplicate["usage"]["steps"] == 1
+        paired.execute(store, rid, 4, mapping)
+        assert client.post(endpoint, json=submission).status_code == 400
+        fresh = client.get(url).json()
+        assert client.post(endpoint, json=dict(submission, token=fresh["followup"]["token"])).json()["id"] == task["id"]
+        assert len(executor.list(rid)) == 1
+        assert len(paired.history(store, rid, 4)) == 3
+        revised = hypotheses.save(store, rid, bound.model_copy(update={"margin": 3}))
+        rev = revised["revision"]
+        paired.execute(store, rid, rev, mapping)
+        offer = feedback.feedback(store, rid, rev)
+        assert offer["action"] == "revise" and offer["linked_review"] is None
+        review_task = feedback.follow_up(store, rid, rev, feedback.Confirmation(
+            token=offer["followup"]["token"], approved=True))
+        for _ in range(4):
+            review_task = executor.next(rid, review_task.id)
+        summary = feedback.feedback(store, rid, rev)["linked_review"]
+        assert summary["task_id"] == review_task.id and all(q["checked"] for q in summary["questions"])
+        assert [[r["id"] for r in q["references"]] for q in summary["questions"]] == [
+            step.result.evidence_ids for step in review_task.steps if step.tool == "inspect_sources"]
+        assert client.get(url).json()["linked_review"] == linked
         path = f"/api/research/runs/{rid}/hypotheses/1/paired"
         assert client.post(path, json=median_mapping.model_dump()).status_code == 400
         assert client.post(path, json=dict(mapping.model_dump(), confirmed=False)).status_code == 400
@@ -132,6 +186,11 @@ def test_pairing(tmp_path, monkeypatch):
     assert paired.execute(store, rid, 1, mapping)["status"] == "mismatch"
     assert paired.history(store, rid, 1)[-1] == result
     save_annotation(store, rid, note.model_copy(update={"verdict":"counterexample"}))
+    blocked = feedback.feedback(store, rid, 4)
+    assert blocked["action"] == "review" and "followup" not in blocked
+    with pytest.raises(ValueError, match="Feedback changed"):
+        feedback.follow_up(store, rid, 4, feedback.Confirmation(token=fresh["followup"]["token"], approved=True))
+    assert any(r["verdict"] == "counterexample" for r in blocked["references"])
     with pytest.raises(ValueError):
         paired.execute(store, rid, 1, mapping)
 

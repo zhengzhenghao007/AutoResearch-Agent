@@ -193,3 +193,14 @@ test('a reader can explicitly recall a lesson without permission to change it',a
  expect(screen.queryByText('Save reviewed lesson')).toBeNull();
  expect(screen.getByText('Withdraw lesson')).toBeDisabled();
 });
+
+test('refresh discovers a linked task without switching the selected plan',async()=>{
+ const user=userEvent.setup();
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await screen.findByText('What fails with missing inputs?');
+ const linked={...task,id:'c'.repeat(32),question:'Plan #2 · revise'};
+ vi.mocked(researchApi.researchTasks).mockResolvedValueOnce({items:[linked,task]});
+ await user.click(screen.getByRole('button',{name:'Refresh task'}));
+ expect(await screen.findByRole('option',{name:/Plan #2/})).toBeTruthy();
+ expect(screen.getByLabelText('Saved research tasks')).toHaveValue(task.id);
+});

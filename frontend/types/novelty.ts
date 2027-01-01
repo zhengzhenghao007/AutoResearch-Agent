@@ -30,6 +30,17 @@ export interface HypothesisVersion {
 }
 export type PairedTemplate="paired-mean-v1"|"paired-median-v1";
 export type Pairing={template?:PairedTemplate;dataset_id:string;proposed:string;baseline:string;confirmed:boolean};
+export interface PlanFeedback {
+ linked_review?:{
+  task_id:string;status:string;action:string;reason:string;remaining_steps:number;stop_reason:string|null;gaps:string[];
+  questions:{question:string;checked:boolean;references:{id:string;source_id:string;page:number;quote:string}[]}[];
+ }|null;
+ followup?:{token:string;questions:string[];source_sha256:string;budget:{max_steps:number;max_seconds:number;max_evidence:number}};
+ run_id:string;revision:number;check_id:string|null;reason:string;
+ action:'bind'|'run'|'inspect'|'collect'|'replicate'|'revise'|'review'|'refresh';
+ references:(Gap['references'][number]&{field:Dimension})[];
+ scientific_validation:'not_assessed';
+}
 export type PairedResult={
  id:string;started:string;pairing:Pairing;status:'met'|'not_met'|'unresolved'|'timeout'|'failed'|'mismatch'|'worker_changed';
  limits?:{cpu_seconds:number;wall_seconds:number;memory_bytes:number;platform:string};

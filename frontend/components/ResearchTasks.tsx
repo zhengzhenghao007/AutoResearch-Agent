@@ -45,9 +45,9 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
  }
  async function refresh(){
   if(lock.current)return;
-  if(task){await action(()=>researchApi.researchTask(runId,task.id),false);return;}
+
   lock.current=true;setBusy(true);
-  try{const value=await researchApi.researchTasks(runId);if(active.current){if(value.items.some(t=>t.run_id!==runId))throw new Error('Task history does not match this record.');setItems(value.items);if(value.items[0])accept(value.items[0]);setError('');setUncertain(false);}}
+  try{const value=await researchApi.researchTasks(runId);if(active.current){if(value.items.some(t=>t.run_id!==runId))throw new Error('Task history does not match this record.');setItems(value.items);const selected=value.items.find(t=>t.id===task?.id)??value.items[0];if(selected)accept(selected);else setTask(null);setError('');setUncertain(false);}}
   catch(e){if(active.current)setError(errorText(e));}
   finally{lock.current=false;if(active.current)setBusy(false);}
  }

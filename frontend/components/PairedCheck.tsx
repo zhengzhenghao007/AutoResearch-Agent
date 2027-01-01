@@ -1,12 +1,16 @@
 import {useState} from 'react';
 import {researchApi} from '@/lib/research-api';
 import type {ExperimentReport} from '@/types/experiments';
-import type {HypothesisPlan,PairedResult,PairedTemplate} from '@/types/novelty';
+import type {HypothesisPlan,PlanFeedback,PairedResult,PairedTemplate} from '@/types/novelty';
 
-type Props={runId:string;revision:number;plan:HypothesisPlan;locked:boolean};
+type Props={onEvidence?:(id:string,source:string)=>void;runId:string;revision:number;plan:HypothesisPlan;locked:boolean};
 const labels={worker_changed:'Worker changed',met:'Threshold met',not_met:'Threshold missed',unresolved:'Unresolved',failed:'Failed',timeout:'Timed out',mismatch:'Replay mismatch'};
 
-export default function PairedCheck({runId,revision,plan,locked}:Props){
+export default function PairedCheck({runId,revision,plan,locked,onEvidence}:Props){
+ const [steps,setSteps]=useState(4);
+ const [taskNotice,setTaskNotice]=useState('');
+ const [feedback,setFeedback]=useState<PlanFeedback|null>(null);
+ const [unavailable,setUnavailable]=useState(false);
  const [sets,setSets]=useState<ExperimentReport['datasets']>([]);
  const [items,setItems]=useState<PairedResult[]|null>(null);
  const [id,setId]=useState('');
@@ -32,9 +36,21 @@ export default function PairedCheck({runId,revision,plan,locked}:Props){
   }catch(e){setError(e instanceof Error?e.message:'Check saved plans before retrying.');}
   finally{setBusy(false);}
  }
+ async function createTask(){
+  if(!feedback?.followup||busy||locked)return;
+  setBusy(true);setError('');setTaskNotice('');
+  try{
+   const task=await researchApi.createFeedbackTask(runId,revision,feedback.followup.token,steps);
+   if(task.run_id!==runId)throw Error('Unexpected project.');
+   setTaskNotice('Linked task: '+task.question+' · '+task.status+' · '+task.usage.steps+'/'+task.budget.max_steps+' steps. Open Research assistant, refresh tasks and select this plan.');
+  }catch(e){
+   setFeedback(null);
+   setError((e instanceof Error?e.message:'Could not confirm creation.')+' Reload checks before retrying.');
+  }finally{setBusy(false);}
+ }
  async function load(run:boolean,attempt?:string){
   if(busy || (attempt && locked) || (run && (locked||!confirmed||!valid)))return;
-  setBusy(true);setConfirmed(false);setError('');
+  setBusy(true);setConfirmed(false);setError('');setFeedback(null);setUnavailable(false);setTaskNotice('');
   try{
    if(attempt){
     const result=await researchApi.replayPairs(runId,revision,attempt);
@@ -47,6 +63,11 @@ export default function PairedCheck({runId,revision,plan,locked}:Props){
     setSets(data.datasets.filter(d=>d.title.trim()===plan.dataset && (!binding||d.dataset_id===binding.dataset_id)));
     setItems(history.items);setId(binding?.dataset_id??'');setA(binding?.proposed??'');setB(binding?.baseline??'');
    }
+   try{
+    const next=await researchApi.planFeedback(runId,revision);
+    if(next.run_id!==runId||next.revision!==revision)throw Error('Unexpected revision');
+    setFeedback(next);
+   }catch{setUnavailable(true);}
   }catch(e){setError(e instanceof Error?e.message:'Reload history before retrying.');}
   finally{setBusy(false);}
  }
@@ -55,6 +76,41 @@ export default function PairedCheck({runId,revision,plan,locked}:Props){
   <summary>Paired observation check</summary>
   <p>Compare existing measurements by sample ID. New plans use the statistic saved with the revision. It does not run either model or test statistical significance.</p>
   <button type="button" disabled={busy} onClick={()=>void load(false)}>Load observations and checks</button>
+  {unavailable&&<p role="alert">Guidance unavailable. Reload checks to retry without running the experiment again.</p>}
+  {feedback&&<section aria-label="Experiment feedback" className="research-notice">
+   <strong>Next step · {feedback.action}</strong>
+   <p>{feedback.reason}</p>
+   {feedback.check_id&&<small>Latest original check · {feedback.check_id.slice(0,10)}</small>}
+   {feedback.references.map((ref,i)=><p key={i}>{ref.field} · {ref.verdict} · {ref.note}{' '}
+    {onEvidence&&<button type="button" onClick={()=>onEvidence(ref.evidence_id,ref.source_id)}>Inspect source</button>}
+   </p>)}
+   {feedback.linked_review&&<section aria-label="Linked evidence review">
+    <strong>Local review · {feedback.linked_review.status} · {feedback.linked_review.remaining_steps} steps left</strong>
+    <p>{feedback.linked_review.action} · {feedback.linked_review.reason}</p>
+    {feedback.linked_review.stop_reason&&<p>{feedback.linked_review.stop_reason}</p>}
+    <ol>{feedback.linked_review.questions.map(q=><li key={q.question}>
+     {q.question}
+     {!q.checked?<p>Source check pending</p>:!q.references.length?<p>No verified quotations</p>:
+      q.references.map(ref=><blockquote key={ref.id}>{ref.quote}{' '}
+       {onEvidence?<button type="button" onClick={()=>onEvidence(ref.id,ref.source_id)}>Inspect page {ref.page}</button>:
+        <small>Page {ref.page}</small>}
+      </blockquote>)}
+    </li>)}</ol>
+    {feedback.linked_review.gaps.map(gap=><p key={gap}>Gap · {gap}</p>)}
+    <small>Check relevance manually. Reload observations and checks after running steps in Research assistant.</small>
+   </section>}
+   {feedback.followup&&!feedback.linked_review&&!locked&&<fieldset disabled={busy}>
+    <legend>Local evidence review</legend>
+    <ol>{feedback.followup.questions.map(q=><li key={q}>{q}</li>)}</ol>
+    <p>Only saved papers are searched. Creating the plan runs no steps. Repeated requests reuse the existing task and its budget.</p>
+    <label>Step limit<select value={steps} onChange={e=>setSteps(Number(e.target.value))}>
+     {[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}
+    </select></label>
+    <p>Up to {feedback.followup.budget.max_seconds} seconds and {feedback.followup.budget.max_evidence} quotations.</p>
+    <button type="button" disabled={!!taskNotice} onClick={()=>void createTask()}>Confirm and create local task</button>
+    {taskNotice&&<p role="status">{taskNotice}</p>}
+   </fieldset>}
+  </section>}
   {notice&&<p role="status">{notice}</p>}
   {error&&<p role="alert">{error}</p>}
   {items&&!locked&&(sets.length===0?<p>{binding?'The bound dataset is unavailable. Check its digest before running.':'Import observations in Data & figures with the exact title “'+plan.dataset+'”.'}</p>:
