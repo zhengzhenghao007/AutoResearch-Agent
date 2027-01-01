@@ -141,10 +141,25 @@ def test_api_uses_existing_workflow_and_run_binding(tmp_path):
         assert advice['action'] == 'run_step'
         assert client.get(prefix+'/'+task_id+'/decision').json() == advice
         guarded = prefix+'/'+task_id+'/next?expected_step_id='+advice['step_id']
+        guarded += '&expected_checkpoint=ready%3A0'
         assert client.post(guarded).json()['usage']['steps'] == 1
+        manual = prefix+'/'+task_id+'/next?expected_checkpoint=ready%3A0'
+        assert client.post(manual).status_code == 409
+        assert client.get(prefix+'/'+task_id).json()['usage']['steps'] == 1
         assert client.post(guarded).status_code in (400, 409, 422)
         assert client.post(prefix+'/'+task_id+'/budget', json={'max_steps':25,'max_seconds':60,'max_evidence':30}).status_code == 200
-        assert client.post(prefix+'/'+task_id+'/cancel').json()['status'] == 'cancelled'
+        endpoint = prefix+'/'+task_id
+        old = '?expected_checkpoint=paused:1/24:60:30'
+        current = '?expected_checkpoint=paused:1/25:60:30'
+        limits = dict(max_steps=26, max_seconds=60, max_evidence=30)
+        for operation in ('next', 'cancel', 'budget'):
+            assert client.post(endpoint+'/'+operation+old, json=limits).status_code == 409
+        assert client.post(endpoint+'/cancel'+current).json()['status'] == 'cancelled'
+        assert client.post(endpoint+'/budget'+current, json=limits).status_code == 409
+        assert client.post(endpoint+'/next'+current).status_code == 409
+        final = client.get(endpoint).json()
+        assert final['status'] == 'cancelled' and final['usage']['steps'] == 1
+        assert final['budget']['max_steps'] == 25
     finally:
         app.dependency_overrides.clear()
 

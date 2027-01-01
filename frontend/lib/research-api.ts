@@ -133,9 +133,13 @@ export const researchApi = {
   saveLesson:(id:string,taskId:string,review:LessonReview)=>request<TaskLesson>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/lessons`,json(review)),
   withdrawLesson:(id:string,taskId:string,lessonId:string)=>request<{withdrawn:boolean}>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/lessons/${encodeURIComponent(lessonId)}/withdraw`,json({})),
   taskDecision:(id:string,taskId:string)=>request<TaskDecision>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/decision`,{cache:"no-store"}),
-  nextResearchTask:(id:string,taskId:string,step?:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/next${step?"?expected_step_id="+encodeURIComponent(step):""}`,json({})),
-  cancelResearchTask:(id:string,taskId:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`,json({})),
-  increaseResearchTaskBudget:(id:string,taskId:string,body:TaskBudget)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/budget`,json(body)),
+  nextResearchTask:(id:string,taskId:string,step:string|undefined,checkpoint:string)=>{
+    const params=new URLSearchParams({expected_checkpoint:checkpoint});
+    if(step)params.set("expected_step_id",step);
+    return request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/next?${params}`,json({}));
+  },
+  cancelResearchTask:(id:string,taskId:string,checkpoint:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel?expected_checkpoint=${encodeURIComponent(checkpoint)}`,json({})),
+  increaseResearchTaskBudget:(id:string,taskId:string,body:TaskBudget,checkpoint:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/budget?expected_checkpoint=${encodeURIComponent(checkpoint)}`,json(body)),
   saveWorkspaceItem: (id:string,body:WorkspaceItemRequest) => request<ResearchRun>(`/runs/${encodeURIComponent(id)}/workspace/items`,json(body)),
   previewWorkspaceItem: (id:string,body:WorkspaceItemRequest) => request<WorkspacePreview>(`/runs/${encodeURIComponent(id)}/workspace/preview`,json(body)),
   workspaceItem: (id:string,itemId:string) => request<WorkspacePreview>(`/runs/${encodeURIComponent(id)}/workspace/items/${encodeURIComponent(itemId)}`),

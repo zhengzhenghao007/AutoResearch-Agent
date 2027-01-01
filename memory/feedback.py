@@ -4,7 +4,9 @@ from fractions import Fraction
 import json
 import hashlib
 import sqlite3
+from time import time
 from services.research_decision import decide
+from services.research_family import family
 from pydantic import Field, StrictBool
 
 from schemas.research import Contract
@@ -57,19 +59,43 @@ def review_key(run_id, revision, action):
     return hashlib.sha256(json.dumps(["paired-followup-v1", run_id, revision, action]).encode()).hexdigest()
 
 
+def checkpoint_decision(db, task):
+    """Preview recovery without claiming a lease or charging the reservation."""
+    advice = decide(task)
+    if task.status != "running":
+        return advice
+    row = db.execute("SELECT lease, reserved FROM tasks WHERE run_id=? AND id=? AND owner IS NOT NULL",
+                     (task.run_id, task.id)).fetchone()
+    if not row or row[0] is None or row[0] > time():
+        return advice
+    seconds = max(0, advice.remaining_seconds - row[1])
+    exhausted = not advice.remaining_steps or not seconds
+    reason = ("The step lease expired. Its attempt counts and recovery charges the reserved time. "
+              "Completed checkpoints are preserved. ")
+    if exhausted:
+        reason += "Increase task limits before selecting Run next step to retry."
+    else:
+        reason += "Refresh the task, then select Run next step to retry the unfinished checkpoint once."
+    return advice.model_copy(update=dict(action="increase_budget" if exhausted else "review",
+                                         reason=reason, remaining_seconds=seconds))
+
+
 def linked_review(store, run_id, revision, action, snapshot):
     path = store.root / "research_tasks.sqlite3"
     if not path.is_file():
         return None
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='replans'").fetchone():
             return None
         row = db.execute("SELECT t.data FROM replans r JOIN tasks t ON r.task_id=t.id "
                          "WHERE r.token=? AND t.run_id=?", (review_key(run_id, revision, action), run_id)).fetchone()
-    if not row:
-        return None
-    task = ResearchTask.model_validate_json(row[0])
-    decision = decide(task)
+        if not row:
+            return None
+        task = ResearchTask.model_validate_json(row[0])
+        # Descendant checkpoints consume the same limits without rewriting this row.
+        family(db, task)
+        decision = checkpoint_decision(db, task)
     run = store.load(run_id)
     if task.source_sha256 != snapshot or task.status == "stale" or source_hash(run) != snapshot:
         return dict(task_id=task.id, status="stale", action="refresh_sources", reason="Sources changed.",

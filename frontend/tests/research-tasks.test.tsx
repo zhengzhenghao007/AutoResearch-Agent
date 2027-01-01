@@ -108,7 +108,7 @@ test('budget exhausted task continues only after an explicit increase',async()=>
  await userEvent.clear(screen.getByLabelText('Maximum step attempts'));
  await userEvent.type(screen.getByLabelText('Maximum step attempts'),'25');
  await userEvent.click(screen.getByRole('button',{name:'Increase task limits'}));
- expect(researchApi.increaseResearchTaskBudget).toHaveBeenCalledWith(task.run_id,task.id,{...task.budget,max_steps:25});
+ expect(researchApi.increaseResearchTaskBudget).toHaveBeenCalledWith(task.run_id,task.id,{...task.budget,max_steps:25},'budget_exhausted:20/20:60:30/0:0:0');
  expect(screen.getByRole('button',{name:'Run next step'})).toBeEnabled();
  expect(screen.getByText('20 / 25 attempts')).toBeVisible();
 });
@@ -135,7 +135,7 @@ test('guided execution checks policy before each checkpoint and stops on gaps',a
  await userEvent.click(await screen.findByRole('button',{name:'Follow offline suggestions'}));
  expect(await screen.findByText('No verified evidence')).toBeInTheDocument();
  expect(screen.getByText('missing inputs')).toBeInTheDocument();
- expect(researchApi.nextResearchTask).toHaveBeenCalledExactlyOnceWith(task.run_id,task.id,'s1');
+ expect(researchApi.nextResearchTask).toHaveBeenCalledExactlyOnceWith(task.run_id,task.id,'s1','ready:0/20:60:30/0:0:0');
 });
 
 test('shows shared plan limits and pause reason',async()=>{
@@ -203,4 +203,65 @@ test('refresh discovers a linked task without switching the selected plan',async
  await user.click(screen.getByRole('button',{name:'Refresh task'}));
  expect(await screen.findByRole('option',{name:/Plan #2/})).toBeTruthy();
  expect(screen.getByLabelText('Saved research tasks')).toHaveValue(task.id);
+});
+
+test('expired lease stops guided execution until a manual single step',async()=>{
+ const running:ResearchTask={...task,status:'running'};
+ vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[running]});
+ vi.mocked(researchApi.researchTask).mockResolvedValue(running);
+ vi.mocked(researchApi.taskDecision).mockResolvedValue({run_id:task.run_id,task_id:task.id,
+  action:'review',reason:'The step lease expired.',step_id:null,remaining_steps:2,remaining_seconds:20,
+  remaining_evidence:3,gaps:[],queries:[]});
+ vi.mocked(researchApi.nextResearchTask).mockResolvedValue({...task,status:'paused'});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ expect(await screen.findByRole('button',{name:'Continue task'})).toBeDisabled();
+ await userEvent.click(screen.getByRole('button',{name:'Follow offline suggestions'}));
+ await screen.findByText('The step lease expired.');
+ expect(researchApi.nextResearchTask).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole('button',{name:'Run next step'}));
+ expect(researchApi.nextResearchTask).toHaveBeenCalledExactlyOnceWith(task.run_id,task.id,undefined,'running:0/20:60:30/0:0:0');
+});
+
+test('continuous execution uses the latest checkpoint and stops after another window retries',async()=>{
+ const paused:ResearchTask={...task,status:'paused',usage:{...task.usage,steps:1}};
+ vi.mocked(researchApi.nextResearchTask).mockResolvedValueOnce(paused)
+  .mockResolvedValueOnce({...paused,usage:{...task.usage,steps:3}});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Continue task'}));
+ expect(await screen.findByText(/Another attempt was recorded/)).toBeTruthy();
+ expect(vi.mocked(researchApi.nextResearchTask).mock.calls).toEqual([
+  [task.run_id,task.id,undefined,'ready:0/20:60:30/0:0:0'],[task.run_id,task.id,undefined,'paused:1/20:60:30/0:0:0']]);
+});
+
+test('sends unrounded related usage while showing remaining attempts',async()=>{
+ const shared={...task,other_usage:{steps:3,seconds:1.23456,evidence:2}};
+ vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[shared]});
+ vi.mocked(researchApi.cancelResearchTask).mockResolvedValue({...shared,status:'cancelled'});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ expect(await screen.findByText(/Related plans used 3 attempts/)).toHaveTextContent('Shared attempts left: 17');
+ await userEvent.click(screen.getByRole('button',{name:'Cancel task'}));
+ expect(researchApi.cancelResearchTask).toHaveBeenCalledWith(task.run_id,task.id,'ready:0/20:60:30/3:1.23456:2');
+});
+
+test.each([
+ ['Continue task','max_steps',25,'attempts 20 → 25'],
+ ['Follow offline suggestions','max_seconds',90,'seconds 60 → 90'],
+ ['Continue task','max_evidence',40,'evidence items 30 → 40'],
+] as const)('pauses %s when %s changes during a step',async(label,key,limit,change)=>{
+ const guided=label==='Follow offline suggestions';
+ vi.mocked(researchApi.taskDecision).mockResolvedValueOnce({run_id:task.run_id,task_id:task.id,step_id:'s1',
+  action:'run_step',reason:'Retrieve',remaining_steps:20,remaining_seconds:60,remaining_evidence:30,gaps:[],queries:[]});
+ const saved:ResearchTask={...task,status:'paused',usage:{...task.usage,steps:1},
+  budget:{...task.budget,[key]:limit}};
+ vi.mocked(researchApi.nextResearchTask).mockResolvedValueOnce(saved).mockResolvedValueOnce({...saved,status:'completed'});
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await userEvent.click(await screen.findByRole('button',{name:label}));
+ expect(await screen.findByText(/Shared limits changed/)).toHaveTextContent(change);
+ expect(researchApi.nextResearchTask).toHaveBeenCalledTimes(1);
+ expect(researchApi.taskDecision).toHaveBeenCalledTimes(guided?1:0);
+ await userEvent.click(screen.getByRole('button',{name:'Run next step'}));
+ const b=saved.budget;
+ expect(researchApi.nextResearchTask).toHaveBeenLastCalledWith(task.run_id,task.id,undefined,
+  `paused:1/${b.max_steps}:${b.max_seconds}:${b.max_evidence}/0:0:0`);
+ expect(screen.queryByText(/Shared limits changed/)).toBeNull();
 });
