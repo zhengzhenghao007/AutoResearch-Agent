@@ -6,15 +6,13 @@ A local-first research workbench for checking claims against papers. Start with 
 
 ![New research workspace with a question field, offline record option and PDF import](docs/images/workbench-home.png)
 
-## Try a real research question
+## Explore a sample question
 
-**How does conformal prediction handle missing inputs, perturbations and sparse regions?** The bundled project contains three papers and 262 extracted passages. Each paper addresses a different problem. Use the comparison to find the relevant assumptions, then open a passage to check what the authors actually claim.
-
-[Compare the papers](examples/conformal-prediction/outputs/comparison.md) · [Inspect the extractive draft](examples/conformal-prediction/outputs/draft.md) · [Check sources and licenses](examples/conformal-prediction/README.md)
+**How can we increase shade along walking routes?** The screenshots use three fictional documents about tree canopy, shade sails and covered walkways. They illustrate how to compare methods and check quotations. The documents were created solely for this tour.
 
 ## Quick start
 
-Use Python 3.11 or 3.12 and Node.js 20.9 or newer. The bundled project runs without a model key or live paper search.
+Use Python 3.11 or 3.12 and Node.js 20.9 or newer. Local PDF review works without a model key or live paper search.
 
 ```shell
 git clone https://github.com/zhengzhenghao007/AutoResearch-Agent.git
@@ -22,12 +20,11 @@ cd AutoResearch-Agent
 python -m venv .venv
 ```
 
-Activate the environment with `source .venv/bin/activate` on macOS/Linux or `.\.venv\Scripts\Activate.ps1` in PowerShell. Install dependencies, add a local copy of the example and start the API.
+Activate the environment with `source .venv/bin/activate` on macOS/Linux or `.\.venv\Scripts\Activate.ps1` in PowerShell. Install dependencies and start the API.
 
 ```shell
 python -m pip install -r requirements.txt
 npm --prefix frontend ci
-python examples/conformal-prediction/reproduce.py --install
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
@@ -37,7 +34,7 @@ In a second terminal at the repository root, start the workbench.
 npm --prefix frontend run dev -- --hostname 127.0.0.1 --port 3000
 ```
 
-Open [localhost](http://127.0.0.1:3000) and select the conformal prediction project under **My projects**. Each `--install` creates a new record. Skip that command to start with your own PDFs.
+Open [the workbench](http://127.0.0.1:3000). Enter a question and choose **Create offline record**, or add a PDF to start reading. Add more PDFs to the same record to compare them.
 
 [Local configuration](docs/local-quickstart.md) · [Authenticated deployment](docs/p5-deployment.md) · [Scanned PDFs and OCR](docs/scanned-pdf.md)
 
@@ -66,7 +63,7 @@ In **Reading & evidence**, select a passage and check the surrounding page. A te
 
 Read across the columns to compare research problems and methods. **Find similar work** helps identify close precedents. A failed search or an empty result leaves novelty unresolved.
 
-![Side-by-side comparison of the three conformal prediction papers](docs/images/workbench-comparison.png)
+![Side-by-side comparison of the three fictional shade studies](docs/images/workbench-comparison.png)
 
 ### 4. Draft with sources beside the text
 
@@ -76,7 +73,7 @@ Use **Data & figures** to prepare supporting material. In **Writing**, insert qu
 
 ## Reproduce the evaluation
 
-The offline experiment asks whether retrieval by subquestion finds more relevant evidence than taking turns across papers. Both methods get **six passages per question**. Run this from the repository root with the virtual environment active and a fresh output directory.
+The offline experiment uses a separate public fixture. It asks whether retrieval by subquestion finds more relevant evidence than taking turns across papers. Both methods get **six passages per question**. Run this from the repository root with the virtual environment active and a fresh output directory.
 
 ```shell
 python -m evaluation.joint_acceptance --output .verification/p10-demo --repeats 3
