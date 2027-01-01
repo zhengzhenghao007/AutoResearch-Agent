@@ -5,7 +5,7 @@ import {researchApi} from '@/lib/research-api';
 import PairedCheck from '@/components/PairedCheck';
 
 vi.mock('@/lib/research-api',()=>({researchApi:{
- replayPairs:vi.fn(),experiments:vi.fn(async()=>({datasets:[{title:'trial',dataset_id:'d',sample_count:2,columns:[{name:'new',unit:'ms'},{name:'old',unit:'ms'}]}]})),
+ saveHypothesis:vi.fn(async()=>({revision:8})),replayPairs:vi.fn(),experiments:vi.fn(async()=>({datasets:[{title:'trial',dataset_id:'d',sample_count:2,columns:[{name:'new',unit:'ms'},{name:'old',unit:'ms'}]}]})),
  pairedHistory:vi.fn(async()=>({items:[]})),
  checkPairs:vi.fn(async()=>({id:'x',status:'met',pairing:{dataset_id:'d',proposed:'new',baseline:'old'},gain:'2',unit:'ms'}))
 }}));
@@ -68,4 +68,46 @@ test('failure recovery only restores the mapping and requires fresh confirmation
  expect(screen.getByRole('checkbox')).not.toBeChecked();
  expect(screen.getByText('Calculate and replay')).toBeDisabled();
  expect(researchApi.checkPairs).not.toHaveBeenCalled();
+});
+
+test('a saved median plan locks execution to that statistic',async()=>{
+ const user=userEvent.setup();
+ render(<PairedCheck runId="r" revision={5} plan={{...plan,template:'paired-median-v1'}} locked={false}/>);
+ await user.click(screen.getByText('Paired observation check'));
+ await user.click(screen.getByText('Load observations and checks'));
+ const control=await screen.findByLabelText('Improvement statistic');
+ expect(control).toBeDisabled();
+ expect(control).toHaveValue('paired-median-v1');
+ await user.selectOptions(screen.getByLabelText('Observation dataset'),'d');
+ await user.selectOptions(screen.getByLabelText('Proposed column'),'new');
+ await user.selectOptions(screen.getByLabelText('Baseline column'),'old');
+ await user.click(screen.getByRole('checkbox'));
+ await user.click(screen.getByText('Calculate and replay'));
+ expect(researchApi.checkPairs).toHaveBeenCalledWith('r',5,expect.objectContaining({template:'paired-median-v1'}));
+});
+
+test('binds a new revision without running, then locks the paired columns',async()=>{
+ vi.clearAllMocks();
+ const user=userEvent.setup();
+ const binding={dataset_id:'d',proposed:'new',baseline:'old'};
+ const first=render(<PairedCheck runId="r" revision={7} plan={plan} locked={false}/>);
+ await user.click(screen.getByText('Paired observation check'));
+ await user.click(screen.getByText('Load observations and checks'));
+ await user.selectOptions(await screen.findByLabelText('Observation dataset'),'d');
+ await user.selectOptions(screen.getByLabelText('Proposed column'),'new');
+ await user.selectOptions(screen.getByLabelText('Baseline column'),'old');
+ await user.click(screen.getByRole('checkbox'));
+ await user.click(screen.getByText('Save bound revision'));
+ expect(await screen.findByText(/Saved revision #8/)).toBeTruthy();
+ expect(researchApi.saveHypothesis).toHaveBeenCalledWith('r',expect.objectContaining({binding,template:'paired-mean-v1'}));
+ expect(researchApi.checkPairs).not.toHaveBeenCalled();
+ first.unmount();
+ render(<PairedCheck runId="r" revision={8} plan={{...plan,template:'paired-mean-v1',binding}} locked={false}/>);
+ await user.click(screen.getByText('Paired observation check'));
+ await user.click(screen.getByText('Load observations and checks'));
+ expect(await screen.findByLabelText('Observation dataset')).toBeDisabled();
+ expect(screen.getByLabelText('Proposed column')).toHaveValue('new');
+ expect(screen.getByLabelText('Proposed column')).toBeDisabled();
+ expect(screen.getByLabelText('Baseline column')).toBeDisabled();
+ expect(screen.getByText('Calculate and replay')).toBeDisabled();
 });

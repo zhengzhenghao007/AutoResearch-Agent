@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 import subprocess
 import sys
-from typing import Literal
 from uuid import uuid4
 
 from pydantic import Field, StrictBool
@@ -24,7 +23,7 @@ class Pairing(Contract):
     proposed: str = Field(min_length=1, max_length=64)
     baseline: str = Field(min_length=1, max_length=64)
     confirmed: StrictBool
-    template: Literal["paired-mean-v1", "paired-median-v1"] = "paired-mean-v1"
+    template: hypotheses.PairedTemplate = "paired-mean-v1"
 
 
 def quota_record():
@@ -101,7 +100,15 @@ def execute(store, run_id, revision, pairing):
         raise ValueError("Unknown project revision.")
     saved = json.loads(row[0])
     plan = hypotheses.Plan.model_validate(saved["plan"])
+    registered = saved["plan"].get("template")
+    if registered and pairing.template != registered:
+        raise ValueError("Statistic differs from the saved plan. Save a new revision to change it.")
+    if plan.binding and any(getattr(pairing, k) != v for k, v in plan.binding.model_dump().items()):
+        raise ValueError("Dataset or column mapping differs from the saved plan.")
     current = hypotheses.validate_comparison(store, run_id, plan)
+    if registered is None:
+        # Pre-registration was unavailable in earlier versions.
+        current["plan"].pop("template")
     if any(saved[k] != value for k, value in current.items()):
         raise ValueError("Comparison changed. Save a new plan.")
     ds = next((d for d in run.experiments if d.id == pairing.dataset_id), None)
@@ -114,8 +121,9 @@ def execute(store, run_id, revision, pairing):
     rows = [[r.values[a], r.values[b]] for r in ds.data.rows]
     payload = json.dumps(dict(rows=rows, direction=plan.direction, margin=plan.margin)).encode()
     snapshot = json.dumps(dict(inputs=json.loads(payload), sample_ids=[r.sample_id for r in ds.data.rows],
-                               plan=saved["plan"]), allow_nan=False).encode()
+                               plan=saved["plan"], plan_saved_at=saved["saved_at"]), allow_nan=False).encode()
     record = dict(snapshot_sha256=hashlib.sha256(snapshot).hexdigest(), id=uuid4().hex, revision=revision, started=datetime.now(timezone.utc).isoformat(),
+                  registered_binding=saved["plan"].get("binding"), registered_template=registered, plan_saved_at=saved["saved_at"],
                   template=pairing.template, python=sys.version.split()[0], pairing=pairing.model_dump(),
                   dataset_sha256=ds.sha256, samples=len(rows), unit=units[a], metric=plan.metric,
                   direction=plan.direction, margin=plan.margin, conditions=plan.conditions,
@@ -177,6 +185,7 @@ def replay(store, run_id, revision, attempt):
                   direction=original["direction"], margin=original["margin"], metric=original["metric"],
                   input_sha256=original["input_sha256"], dataset_sha256=original["dataset_sha256"],
                   snapshot_sha256=original["snapshot_sha256"], python=sys.version.split()[0],
+                  registered_binding=frozen["plan"].get("binding"), registered_template=frozen["plan"].get("template"), plan_saved_at=frozen.get("plan_saved_at"),
                   original_python=original["python"], original_worker_sha256=original["worker_sha256"])
     try:
         record["limits"] = quota_record()

@@ -13,7 +13,18 @@ from services.research_tasks import source_hash
 Text = Annotated[str, Field(min_length=1, max_length=500)]
 
 
+PairedTemplate = Literal["paired-mean-v1", "paired-median-v1"]
+
+
+class ObservationBinding(Contract):
+    dataset_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    proposed: str = Field(min_length=1, max_length=64)
+    baseline: str = Field(min_length=1, max_length=64)
+
+
 class Plan(Contract):
+    binding: ObservationBinding | None = None
+    template: PairedTemplate = "paired-mean-v1"
     proposal: Proposal
     snapshot: str = Field(pattern=r"^[a-f0-9]{64}$")
     source_id: Text
@@ -35,6 +46,15 @@ def database(store):
 
 
 def validate_comparison(store, run_id, plan):
+    if plan.binding:
+        binding = plan.binding
+        ds = next((d for d in store.load(run_id).experiments if d.id == binding.dataset_id), None)
+        if not ds or ds.sha256 != binding.dataset_id or ds.data.title.strip() != plan.dataset:
+            raise ValueError("Dataset title or digest differs from this project.")
+        units = {c.name: c.unit for c in ds.data.columns}
+        a, b = binding.proposed, binding.baseline
+        if a == b or not units.get(a) or units[a] != units.get(b):
+            raise ValueError("Bind distinct columns with the same declared unit.")
     report = gap_report(store, run_id, plan.proposal)
     gaps = report["gaps"]
     if report["snapshot"] != plan.snapshot or gaps.get("method", {}).get("status") != "hypothesis":
@@ -48,7 +68,7 @@ def validate_comparison(store, run_id, plan):
     if not ref:
         raise ValueError("Baseline must match a reviewed difference.")
     paper = next(p for p in report["papers"] if p["source_id"] == plan.source_id)
-    return dict(plan=plan.model_dump(), title=paper["title"], passage=paper["fields"]["method"],
+    return dict(plan=plan.model_dump(exclude_none=True), title=paper["title"], passage=paper["fields"]["method"],
                   review=ref["note"])
 
 

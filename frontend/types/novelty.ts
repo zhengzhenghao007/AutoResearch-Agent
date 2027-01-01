@@ -17,7 +17,10 @@ export interface ComparisonNote {
  verdict:'overlap'|'difference'|'counterexample'|'uncertain';note:string;
 }
 export interface SavedNote extends ComparisonNote {title:string;saved_at:string;passage:Passage;stale?:boolean}
+export type ObservationBinding={dataset_id:string;proposed:string;baseline:string};
 export interface HypothesisPlan {
+ binding?:ObservationBinding;
+ template?:PairedTemplate;
  proposal:Proposal;snapshot:string;source_id:string;evidence_id:string;
  comparator:string;dataset:string;conditions:string;metric:string;
  direction:'higher'|'lower';margin:number;reason:string;
@@ -31,6 +34,7 @@ export type PairedResult={
  id:string;started:string;pairing:Pairing;status:'met'|'not_met'|'unresolved'|'timeout'|'failed'|'mismatch'|'worker_changed';
  limits?:{cpu_seconds:number;wall_seconds:number;memory_bytes:number;platform:string};
  failed_stage?:'initial'|'verification';failure_code?:string;
+ registered_binding?:ObservationBinding|null;registered_template?:PairedTemplate|null;plan_saved_at?:string|null;
  replay_of?:string;live_data_changed?:boolean;snapshot_sha256?:string;reproduced?:boolean;python?:string;original_python?:string;
  samples:number;unit:string;proposed_mean?:string;baseline_mean?:string;gain?:string;reason?:string;
 };

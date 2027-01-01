@@ -24,12 +24,14 @@ test('reviewed difference requires a distinct comparator and positive threshold'
  expect(screen.queryByRole('link')).toBeNull();
  await user.clear(margin);
  await user.type(margin,'2');
+ await user.selectOptions(screen.getByLabelText('Planned statistic'),'paired-median-v1');
  vi.mocked(researchApi.saveHypothesis).mockRejectedValueOnce(new Error('Sources changed'));
  await user.type(screen.getByLabelText('Revision reason'),'Check latency');
  await user.click(screen.getByText('Save test plan'));
  expect(await screen.findByText('Sources changed')).toBeTruthy();
- expect(researchApi.saveHypothesis).toHaveBeenCalledWith('r',expect.objectContaining({margin:2,direction:'lower',evidence_id:'e'}));
+ expect(researchApi.saveHypothesis).toHaveBeenCalledWith('r',expect.objectContaining({template:'paired-median-v1',margin:2,direction:'lower',evidence_id:'e'}));
  const link=screen.getByRole('link');
+ expect(decodeURIComponent(link.getAttribute('href')!)).toContain('Median of paired improvements');
  expect(decodeURIComponent(link.getAttribute('href')!)).toContain('baseline score minus proposed score');
  expect(screen.getByText(/below 2 fails/)).toBeTruthy();
  await user.selectOptions(screen.getByLabelText('Better scores are'),'higher');

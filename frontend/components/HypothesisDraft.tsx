@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {researchApi} from '@/lib/research-api';
-import type {Proposal,NoveltyReport} from '@/types/novelty';
+import type {Proposal,NoveltyReport,PairedTemplate} from '@/types/novelty';
 
 type Props = {proposal?:Proposal; readOnly?:boolean; report: NoveltyReport; onEvidence: (id: string, source: string) => void};
 
@@ -10,6 +10,8 @@ export default function HypothesisDraft({report, onEvidence, proposal, readOnly}
   const [message,setMessage] = useState('');
   const [baseline, setBaseline] = useState('');
   const [comparator, setComparator] = useState('');
+  const [template,setTemplate] = useState<PairedTemplate>('paired-mean-v1');
+  const statistic = template === 'paired-mean-v1' ? 'Mean' : 'Median';
   const [direction, setDirection] = useState('');
   const [margin, setMargin] = useState('');
   const [metric, setMetric] = useState(report.gaps?.metric?.proposed ?? '');
@@ -53,8 +55,9 @@ export default function HypothesisDraft({report, onEvidence, proposal, readOnly}
     'Baseline: ' + comparator.trim() + ' · ' + paper.title + ', p. ' + passage.page,
     'Reviewed difference: ' + review.note,
     'Dataset: ' + dataset.trim() + ' · Conditions: ' + scope.trim(),
-    'Prediction: ' + metric.trim() + ' will be at least ' + Number(margin) + ' units ' + direction + ' than the baseline.',
-    'Decision rule: compute ' + delta + ' on the same data under the same conditions. A difference below ' + Number(margin) + ' fails the prediction. Missing or incomparable results remain unresolved.',
+    'Statistic: ' + statistic + ' of paired improvements in ' + metric.trim(),
+    'Prediction: ' + statistic + ' paired improvement will be at least ' + Number(margin) + ' units.',
+    'Decision rule: compute ' + delta + ' per sample under matched conditions. A ' + statistic.toLowerCase() + ' below ' + Number(margin) + ' fails the prediction. Missing or incomparable results remain unresolved.',
     'Source: ' + paper.source_id + ' · Passage: ' + passage.id + ' · Snapshot: ' + report.snapshot
   ].join('\n') : '';
   return <details className="quality-review">
@@ -71,6 +74,11 @@ export default function HypothesisDraft({report, onEvidence, proposal, readOnly}
     <label>Test dataset<input maxLength={500} value={dataset} onChange={e => setDataset(e.target.value)}/></label>
     <label>Matched conditions<input maxLength={500} value={scope} onChange={e => setScope(e.target.value)}/></label>
     <label>Metric and units<input maxLength={500} value={metric} onChange={e => setMetric(e.target.value)}/></label>
+    <label>Planned statistic<select value={template} onChange={e=>setTemplate(e.target.value as PairedTemplate)}>
+      <option value="paired-mean-v1">Mean of paired improvements</option>
+      <option value="paired-median-v1">Median of paired improvements</option>
+    </select></label>
+    <p>Saving fixes this statistic for the revision. Change it by saving a new revision.</p>
     <label>Better scores are<select value={direction} onChange={e => setDirection(e.target.value)}>
       <option value="">Choose direction</option><option value="higher">Higher</option><option value="lower">Lower</option>
     </select></label>
@@ -85,7 +93,7 @@ export default function HypothesisDraft({report, onEvidence, proposal, readOnly}
           const saved=await researchApi.saveHypothesis(report.run_id,{
             proposal,snapshot:report.snapshot,source_id:paper.source_id,evidence_id:passage.id,
             comparator,dataset,conditions:scope,metric,direction:direction==='higher'?'higher':'lower',
-            margin:Number(margin),reason
+            template,margin:Number(margin),reason
           });
           setMessage('Saved project revision #'+saved.revision+'. Reload test plan history to view it.');
         } catch(e){setMessage(e instanceof Error?e.message:'Check history before retrying.');}

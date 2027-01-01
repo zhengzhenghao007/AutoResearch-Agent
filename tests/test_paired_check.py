@@ -43,11 +43,48 @@ def test_pairing(tmp_path, monkeypatch):
     assert result["status"] == "met" and result["gain"] == "2" and result["reproduced"]
 
     median_mapping = paired.Pairing(**(mapping.model_dump() | {"template": "paired-median-v1"}))
-    median_result = paired.execute(store, rid, 1, median_mapping)
+    assert result["registered_template"] == "paired-mean-v1"
+    with pytest.raises(ValueError, match="Statistic differs"):
+        paired.execute(store, rid, 1, median_mapping)
+    second = hypotheses.save(store, rid, plan.model_copy(update={"template": "paired-median-v1"}))
+    assert second["revision"] == 2
+    with pytest.raises(ValueError, match="Statistic differs"):
+        paired.execute(store, rid, 2, mapping)
+    median_result = paired.execute(store, rid, 2, median_mapping)
     assert median_result["gain"] == "2" and "baseline_mean" not in median_result
-    assert paired.replay(store, rid, 1, median_result["id"])["reproduced"]
+    replayed = paired.replay(store, rid, 2, median_result["id"])
+    assert replayed["reproduced"] and replayed["registered_template"] == "paired-median-v1"
+    assert replayed["plan_saved_at"] == second["saved_at"]
+
+    from contextlib import closing
+    second["plan"].pop("template")
+    second["revision"] = 3
+    with closing(hypotheses.database(store)) as db, db:
+        db.execute("INSERT INTO versions VALUES(?,?,?)", (rid, 3, json.dumps(second)))
+    legacy = paired.execute(store, rid, 3, median_mapping)
+    assert legacy["registered_template"] is None
+    assert paired.replay(store, rid, 3, legacy["id"])["registered_template"] is None
     with pytest.raises(ValueError):
         paired.Pairing(**(mapping.model_dump() | {"template": "arbitrary"}))
+
+    binding = hypotheses.ObservationBinding(dataset_id=ds.id, proposed="new", baseline="old")
+    bound = plan.model_copy(update={"binding": binding})
+    version = hypotheses.save(store, rid, bound)
+    assert version["revision"] == 4
+    for changes in (dict(baseline="new"),dict(baseline="other"),dict(dataset_id="b"*64)):
+        invalid = binding.model_copy(update=changes)
+        with pytest.raises(ValueError):
+            hypotheses.save(store, rid, plan.model_copy(update={"binding":invalid}))
+    other_data = dict(data, protocol="same title, different dataset")
+    other = import_experiment(store, rid, json.dumps(other_data).encode()).experiments[-1]
+    for changes in (dict(baseline="new",proposed="old"),dict(dataset_id=other.id)):
+        with pytest.raises(ValueError, match="mapping differs"):
+            paired.execute(store, rid, 4, mapping.model_copy(update=changes))
+    assert not paired.history(store, rid, 4)
+    check = paired.execute(store, rid, 4, mapping)
+    assert check["registered_binding"] == binding.model_dump()
+    assert paired.replay(store, rid, 4, check["id"])["registered_binding"] == binding.model_dump()
+    assert legacy["registered_binding"] is None
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -58,9 +95,10 @@ def test_pairing(tmp_path, monkeypatch):
     app.dependency_overrides[research.get_workflow] = lambda: EvidenceWorkflow(store=store)
     with TestClient(app) as client:
         path = f"/api/research/runs/{rid}/hypotheses/1/paired"
+        assert client.post(path, json=median_mapping.model_dump()).status_code == 400
         assert client.post(path, json=dict(mapping.model_dump(), confirmed=False)).status_code == 400
         assert client.post(path, json=mapping.model_dump()).json()["gain"] == "2"
-        assert len(client.get(path).json()["items"]) == 4
+        assert len(client.get(path).json()["items"]) == 2
 
         replay_url = path + "/" + result["id"] + "/replay"
         replay = client.post(replay_url).json()
@@ -97,7 +135,6 @@ def test_pairing(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         paired.execute(store, rid, 1, mapping)
 
-    from contextlib import closing
     with closing(paired.database(store)) as db, db:
         db.execute("UPDATE paired_snapshots SET data=? WHERE attempt=?", (b"{}", result["id"]))
     with pytest.raises(ValueError, match="Snapshot changed"):

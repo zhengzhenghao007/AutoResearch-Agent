@@ -24,6 +24,8 @@ export default function HypothesisHistory({runId,readOnly}:{runId:string;readOnl
    <p>{new Date(saved_at).toLocaleString()} · {plan.reason}</p>
    {stale&&<strong>Sources changed since this revision.</strong>}
    <p>{plan.dataset} · {plan.conditions}</p>
+   <p>{plan.template ? (plan.template==='paired-median-v1'?'Planned median':'Planned mean') + ' of paired improvements' : 'Legacy plan · statistic not recorded in advance'}</p>
+   {plan.binding&&<p>Bound data · {plan.binding.dataset_id.slice(0,12)} · {plan.binding.proposed} vs {plan.binding.baseline}</p>}
    <p>{plan.metric} · at least {plan.margin} units {plan.direction}</p>
    <p>{title} · p. {passage.page} · {review}</p>
    <blockquote>{passage.quote}</blockquote>
