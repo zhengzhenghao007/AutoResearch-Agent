@@ -1,0 +1,156 @@
+import json
+import subprocess
+
+import pytest
+from memory import hypotheses, paired
+from memory.paired_worker import compare
+from services.experiments import import_experiment
+from services.novelty_review import Annotation, Proposal, review, save_annotation
+from services.research_store import ResearchStore
+from test_research_investigation import corpus
+
+
+def test_direction_and_missing():
+    assert compare([[0.3, 0.1]], "higher", 0.2)["status"] == "met"
+    assert compare([[0.3, 0.1]], "lower", 0.2)["status"] == "not_met"
+    assert compare([[1, 2], [None, 3]], "lower", 1)["status"] == "unresolved"
+
+
+def test_pairing(tmp_path, monkeypatch):
+    store = ResearchStore(tmp_path)
+    run = corpus()
+    store.save(run)
+    rid = run.id
+    proposal = Proposal(method="conformal prediction")
+    report = review(run, proposal)
+    paper = report["papers"][0]
+    binding = dict(proposal=proposal, snapshot=report["snapshot"], source_id=paper["source_id"],
+                   evidence_id=paper["fields"]["method"]["id"])
+    note = Annotation(**binding, field="method", verdict="difference", note="Different loss")
+    save_annotation(store, rid, note)
+    plan = hypotheses.Plan(**binding, comparator="standard", dataset="trial", conditions="same split",
+                           metric="time in ms", direction="lower", margin=2, reason="initial")
+    hypotheses.save(store, rid, plan)
+    data = dict(title="trial", columns=[dict(name=k, unit=u) for k,u in
+                [("new","ms"), ("old","ms"), ("other","s")]],
+                rows=[dict(sample_id=str(n), values=dict(new=n, old=5, other=1)) for n in (2,4)])
+    ds = import_experiment(store, rid, json.dumps(data).encode()).experiments[-1]
+    mapping = paired.Pairing(dataset_id=ds.id, proposed="new", baseline="old", confirmed=True)
+    for changes in (dict(confirmed=False),dict(baseline="new"),dict(baseline="other"),dict(dataset_id="a"*64)):
+        with pytest.raises(ValueError):
+            paired.execute(store, rid, 1, mapping.model_copy(update=changes))
+    result = paired.execute(store, rid, 1, mapping)
+    assert result["status"] == "met" and result["gain"] == "2" and result["reproduced"]
+
+    median_mapping = paired.Pairing(**(mapping.model_dump() | {"template": "paired-median-v1"}))
+    median_result = paired.execute(store, rid, 1, median_mapping)
+    assert median_result["gain"] == "2" and "baseline_mean" not in median_result
+    assert paired.replay(store, rid, 1, median_result["id"])["reproduced"]
+    with pytest.raises(ValueError):
+        paired.Pairing(**(mapping.model_dump() | {"template": "arbitrary"}))
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from backend.app.api import research
+    from workflow.evidence_workflow import EvidenceWorkflow
+    app = FastAPI()
+    app.include_router(research.router)
+    app.dependency_overrides[research.get_workflow] = lambda: EvidenceWorkflow(store=store)
+    with TestClient(app) as client:
+        path = f"/api/research/runs/{rid}/hypotheses/1/paired"
+        assert client.post(path, json=dict(mapping.model_dump(), confirmed=False)).status_code == 400
+        assert client.post(path, json=mapping.model_dump()).json()["gain"] == "2"
+        assert len(client.get(path).json()["items"]) == 4
+
+        replay_url = path + "/" + result["id"] + "/replay"
+        replay = client.post(replay_url).json()
+        assert replay["reproduced"] and replay["gain"] == "2"
+        assert not replay["live_data_changed"] and replay["replay_of"] == result["id"]
+        assert client.post(path + "/" + replay["id"] + "/replay").status_code == 400
+
+    with pytest.raises(ValueError, match="No replayable"):
+        paired.replay(store, rid, 2, result["id"])
+    with monkeypatch.context() as patch:
+        live = store.load(rid)
+        live.experiments[0].data.rows[0].values["new"] = 100
+        patch.setattr(store, "load", lambda _: live)
+        old = paired.replay(store, rid, 1, result["id"])
+        assert old["live_data_changed"] and old["gain"] == "2"
+        script = tmp_path / "modified.py"
+        script.write_text("raise RuntimeError")
+        patch.setattr(paired, "WORKER", script)
+        assert paired.replay(store, rid, 1, result["id"])["status"] == "worker_changed"
+    with monkeypatch.context() as patch:
+        patch.setattr(paired, "compute", lambda _: {"status":"not_met"})
+        assert paired.replay(store, rid, 1, result["id"])["status"] == "mismatch"
+
+    def timeout(payload):
+        raise subprocess.TimeoutExpired("worker", 10)
+    monkeypatch.setattr(paired, "compute", timeout)
+    assert paired.execute(store, rid, 1, mapping)["status"] == "timeout"
+    assert paired.replay(store, rid, 1, result["id"])["status"] == "timeout"
+    calls = iter([dict(status="met"), dict(status="not_met")])
+    monkeypatch.setattr(paired, "compute", lambda _: next(calls))
+    assert paired.execute(store, rid, 1, mapping)["status"] == "mismatch"
+    assert paired.history(store, rid, 1)[-1] == result
+    save_annotation(store, rid, note.model_copy(update={"verdict":"counterexample"}))
+    with pytest.raises(ValueError):
+        paired.execute(store, rid, 1, mapping)
+
+    from contextlib import closing
+    with closing(paired.database(store)) as db, db:
+        db.execute("UPDATE paired_snapshots SET data=? WHERE attempt=?", (b"{}", result["id"]))
+    with pytest.raises(ValueError, match="Snapshot changed"):
+        paired.replay(store, rid, 1, result["id"])
+
+
+def test_worker_runs_in_clean_directory(monkeypatch):
+    from pathlib import Path
+    seen = []
+    original = subprocess.run
+    monkeypatch.setenv("LOCAL_TEST_SECRET", "not-for-worker")
+
+    def inspect(args, **kwargs):
+        assert "LOCAL_TEST_SECRET" not in kwargs["env"]
+        directory = Path(kwargs["cwd"])
+        assert directory != Path.cwd() and not list(directory.iterdir())
+        seen.append(directory)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(paired.subprocess, "run", inspect)
+    result = paired.compute(b'{"rows":[[4,2]],"direction":"higher","margin":2}')
+    assert result["status"] == "met"
+    assert seen and not seen[0].exists()
+
+def test_quota_failures_are_sanitized(monkeypatch):
+    def refused(*args, **kwargs):
+        raise OSError("private host details")
+    monkeypatch.setattr(paired.limits, "install", refused)
+    assert paired.limits.main() == paired.limits.SETUP_FAILED
+    for code, expected in [(71, "quota_setup"), (72, "memory"), (1, "worker"), (-9, "signal")]:
+        result = paired.failure(subprocess.CalledProcessError(code, "secret", stderr=b"private"))
+        assert result["failure_code"] == expected
+        assert "private" not in str(result) and "secret" not in str(result)
+
+
+def test_os_worker_limits():
+    import sys
+    from pathlib import Path
+    if sys.platform not in ("linux", "win32"):
+        pytest.skip("OS quotas unavailable")
+    path = str(Path(paired.limits.__file__).resolve())
+    prefix = f"import runpy; m=runpy.run_path({path!r}); m['install']()\n"
+    def probe(script):
+        return subprocess.run([sys.executable, "-I", "-S", "-c", prefix + script],
+                              capture_output=True, timeout=12).returncode
+    assert probe("try:\n bytearray(m['MEMORY_BYTES'])\nexcept MemoryError:\n raise SystemExit(72)") == 72
+    assert probe("while True: pass") in (0xC0000044, -9, -24)
+
+
+def test_median_of_paired_differences():
+    from memory.paired_median import compare as median
+    rows = [[1, 0], [102, 100], [50, 60]]
+    assert median(rows, "higher", 1) == {"gain":"1", "status":"met"}
+    assert compare(rows, "higher", 1)["status"] == "not_met"
+    assert median(rows[:2], "lower", 1)["gain"] == "-3/2"
+    assert median([[None, 1]], "higher", 1)["status"] == "unresolved"

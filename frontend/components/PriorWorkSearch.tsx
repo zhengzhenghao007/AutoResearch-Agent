@@ -30,6 +30,10 @@ export default function PriorWorkSearch({runId,snapshot,initial,readOnly}:Props)
  return <details className="quality-review"><summary>External prior-work search</summary>
   {!snapshot&&!readOnly&&<p>Search saved papers first to bind your query to the current sources.</p>}
   {snapshot&&!readOnly&&<fieldset disabled={busy}>
+   {initial.trim()&&<button type="button" onClick={()=>{
+     setTerms(initial.trim().slice(0,460)+' limitations failure cases');
+     setApproved(false);setResults(null);setError('');
+   }}>Suggest counterexample search</button>}
    <label>External search terms<input maxLength={500} value={terms} onChange={e=>{setTerms(e.target.value);setApproved(false);}}/></label>
    <div className="task-actions">{(Object.keys(providers) as SearchProvider[]).map(s=>
     <label key={s}><input type="checkbox" checked={sources.includes(s)} onChange={e=>{

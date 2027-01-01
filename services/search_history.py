@@ -2,7 +2,7 @@
 import hashlib
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from services.multi_source_search import multi_search
 from schemas.multi_source_search import SearchBatch
 
@@ -10,7 +10,7 @@ from schemas.multi_source_search import SearchBatch
 @contextmanager
 def database(store):
     store.root.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(store.root / 'metadata_searches.sqlite3', timeout=15) as db:
+    with closing(sqlite3.connect(store.root / 'metadata_searches.sqlite3', timeout=15)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL, data TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS source_limits(source TEXT PRIMARY KEY, next_request REAL NOT NULL)')
         yield db

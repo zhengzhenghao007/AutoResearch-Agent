@@ -62,6 +62,23 @@ def test_local_api(tmp_path):
         updated = client.post(path, json=report["proposal"]).json()
         assert updated["gaps"]["method"]["status"] == "hypothesis"
         assert client.get(url).json()["items"][0]["note"] == "Design differs"
+        plans = f"/api/research/runs/{run.id}/hypotheses"
+        plan = {k: body[k] for k in ("proposal", "snapshot", "source_id", "evidence_id")}
+        plan.update(comparator="baseline", dataset="fixed data", conditions="same split",
+                    metric="error", direction="lower", margin=2, reason="Initial")
+        assert client.post(plans, json=dict(plan, margin=0)).status_code == 422
+        assert client.post(plans, json=dict(plan, evidence_id="wrong")).status_code == 400
+        assert client.post(plans, json=dict(plan, snapshot="0"*64)).status_code == 400
+        for _ in range(2):
+            assert client.post(plans, json=plan).json()["revision"] == 1
+        updated_plan = dict(plan, margin=3, reason="Raise threshold")
+        assert client.post(plans, json=updated_plan).json()["revision"] == 2
+        assert client.post(url, json=dict(body, verdict="counterexample")).status_code == 200
+        assert client.post(plans, json=plan).status_code == 400
+        versions = client.get(plans).json()["items"]
+        assert [v["plan"]["margin"] for v in versions] == [3, 2]
+        assert versions[0]["passage"]["id"] == body["evidence_id"]
+        assert not versions[0]["stale"]
     finally:
         app.dependency_overrides.pop(get_workflow)
 

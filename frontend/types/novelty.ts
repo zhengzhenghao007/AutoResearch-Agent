@@ -17,3 +17,20 @@ export interface ComparisonNote {
  verdict:'overlap'|'difference'|'counterexample'|'uncertain';note:string;
 }
 export interface SavedNote extends ComparisonNote {title:string;saved_at:string;passage:Passage;stale?:boolean}
+export interface HypothesisPlan {
+ proposal:Proposal;snapshot:string;source_id:string;evidence_id:string;
+ comparator:string;dataset:string;conditions:string;metric:string;
+ direction:'higher'|'lower';margin:number;reason:string;
+}
+export interface HypothesisVersion {
+ revision:number;plan:HypothesisPlan;title:string;passage:Passage;review:string;saved_at:string;stale?:boolean;
+}
+export type PairedTemplate="paired-mean-v1"|"paired-median-v1";
+export type Pairing={template?:PairedTemplate;dataset_id:string;proposed:string;baseline:string;confirmed:boolean};
+export type PairedResult={
+ id:string;started:string;pairing:Pairing;status:'met'|'not_met'|'unresolved'|'timeout'|'failed'|'mismatch'|'worker_changed';
+ limits?:{cpu_seconds:number;wall_seconds:number;memory_bytes:number;platform:string};
+ failed_stage?:'initial'|'verification';failure_code?:string;
+ replay_of?:string;live_data_changed?:boolean;snapshot_sha256?:string;reproduced?:boolean;python?:string;original_python?:string;
+ samples:number;unit:string;proposed_mean?:string;baseline_mean?:string;gain?:string;reason?:string;
+};

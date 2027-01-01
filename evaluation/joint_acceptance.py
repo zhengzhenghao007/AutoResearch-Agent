@@ -107,11 +107,18 @@ def _trace(report, run):
     return checks, trials
 
 
-def accept(folder, *, corpus=None, questions=None, labels=None, repeats=1, paper_labels=None, judgments=None):
+def accept(folder, *, corpus=None, questions=None, labels=None, repeats=1, paper_labels=None, judgments=None,
+           prepare_only=False, freeze=None):
+    if (prepare_only or freeze is not None) and corpus is None:
+        raise ValueError("Preparation and freeze checks require an independent corpus.")
+    if prepare_only and any(x is not None for x in (labels, paper_labels, judgments, freeze)):
+        raise ValueError("Preparation only creates blank labels.")
+    spec = ExperimentSpec(repeats=repeats)
     demo = ResearchRun.model_validate_json(runner.CORPUS.read_bytes())
     run, cases, project = demo, runner.CASES, None
     if corpus is not None:
-        run = ResearchRun.model_validate_json(Path(corpus).read_bytes())
+        raw = Path(corpus).read_bytes()
+        run = ResearchRun.model_validate_json(raw)
         public = {p.document.source.sha256 for p in demo.papers}
         if any(p.document.source.sha256 in public for p in run.papers):
             raise ValueError("Holdout papers overlap the public demo.")
@@ -126,13 +133,29 @@ def accept(folder, *, corpus=None, questions=None, labels=None, repeats=1, paper
         raise ValueError("Provide an independent corpus with questions.")
     proposals = {case["id"]: Proposal(problem=case["question"]) for case in cases}
     paper_template = evaluate_novelty.packet(run, proposals)
-    paper_scores = evaluate_novelty.evaluate(run, paper_template if paper_labels is None else paper_labels, proposals)
     template = reference_labels(run, cases)
+    manifest = None
+    if project and (prepare_only or freeze is not None):
+        manifest = dict(version=1, corpus=hashlib.sha256(raw).hexdigest(),
+                        questions=runner.digest(cases), config=spec.model_dump(),
+                        retrieval_code=runner.retrieval_code_hash(),
+                        evaluation_code=runner.digest({p.name: runner.text_sha256(p)
+                                                       for p in Path(__file__).parent.glob("*.py")}),
+                        counts=dict(papers=len(run.papers), questions=len(cases),
+                                    evidence=len(template["evidence"])))
+        if freeze is not None and runner.digest(json.loads(Path(freeze).read_bytes())) != runner.digest(manifest):
+            raise ValueError("Frozen inputs or code changed. Check the corpus, questions, config and versions.")
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     if any(folder.iterdir()):
         raise ValueError("Use an empty output directory to preserve prior acceptance records.")
-    first = runner.execute(folder, ExperimentSpec(repeats=repeats), project=project)
+    if prepare_only:
+        for name, value in (("reference-labels", template), ("paper-labels", paper_template), ("freeze", manifest)):
+            with (folder / f"{name}.json").open("x", encoding="utf8") as out:
+                json.dump(value, out, indent=2, ensure_ascii=False, allow_nan=False)
+        return manifest
+    paper_scores = evaluate_novelty.evaluate(run, paper_template if paper_labels is None else paper_labels, proposals)
+    first = runner.execute(folder, spec, project=project)
     if first["status"] != "completed":
         raise ValueError(f"Experiment {first['attempt_id']} ended with {first['status']}. Inspect manifest.json.")
     second = runner.replay(folder, first["attempt_id"], project=project)
@@ -169,6 +192,8 @@ def accept(folder, *, corpus=None, questions=None, labels=None, repeats=1, paper
                   recall=recall, labels_hash=runner.digest(labels) if labels is not None else None)
     result["measurement"] = measurement_status(project is None, recall, paper_scores,
                                                blind(report) if judgments is None else judgments)
+    if freeze is not None:
+        result["verified_freeze"] = manifest
     result["submitted_hashes"] = {}
     for name, data in (("labels", labels), ("paper-labels", paper_labels), ("review", judgments)):
         if data is not None:
@@ -192,15 +217,22 @@ def main():
     parser.add_argument("--require-measurement", action="store_true", help="Require evidence Recall@6")
     parser.add_argument("--require-joint-measurement", action="store_true",
                         help="Also require paper Recall@10 and complete paired support scores")
+    parser.add_argument("--prepare-only", action="store_true", help="Freeze inputs and create unranked label sheets")
+    parser.add_argument("--freeze", type=Path, help="Check a prepared freeze.json before running retrieval")
     args = parser.parse_args()
+    if args.prepare_only and (args.require_measurement or args.require_joint_measurement):
+        parser.error("Preparation cannot measure results.")
     try:
-        result = accept(args.output, corpus=args.corpus, repeats=args.repeats,
+        result = accept(args.output, prepare_only=args.prepare_only, freeze=args.freeze, corpus=args.corpus, repeats=args.repeats,
                         questions=json.loads(args.questions.read_bytes()) if args.questions else None,
                         paper_labels=json.loads(args.paper_labels.read_bytes()) if args.paper_labels else None,
                         judgments=json.loads(args.review.read_bytes()) if args.review else None,
                         labels=json.loads(args.labels.read_bytes()) if args.labels else None)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Acceptance failed: {exc}\n")
+    if args.prepare_only:
+        print(json.dumps(dict(prepared=True, counts=result["counts"], freeze_digest=runner.digest(result))))
+        return 0
     print(json.dumps(dict(engineering=result["engineering"], scientific=result["scientific"],
                           trials=len(result["trials"]), pending=result["recall"]["pending"],
                           joint_ready=result["measurement"]["ready"], blockers=result["measurement"]["blockers"],

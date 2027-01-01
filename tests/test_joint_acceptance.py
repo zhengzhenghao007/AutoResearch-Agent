@@ -51,6 +51,14 @@ def test_recall_requires_complete_bound_labels():
         evaluate_recall(report, packet, labels)
 
 
+def test_preparation_rejects_demo_and_prejudged_inputs(tmp_path):
+    with pytest.raises(ValueError, match="independent"):
+        accept(tmp_path, prepare_only=True)
+    with pytest.raises(ValueError, match="blank"):
+        accept(tmp_path, prepare_only=True, corpus=runner.CORPUS, labels={})
+    assert not list(tmp_path.iterdir())
+
+
 def test_public_case_cannot_be_declared_holdout(tmp_path):
     with pytest.raises(ValueError, match="overlap"):
         accept(tmp_path, corpus=runner.CORPUS, questions=[dict(question="Missing?", keywords=["missing"])])
@@ -77,6 +85,32 @@ def test_external_input_and_cli_measurement_gate(tmp_path, monkeypatch):
     corpus.write_text(run.model_dump_json(), encoding="utf8")
     questions.write_text(json.dumps([dict(question="Which filter removes noise?", keywords=["median"])]))
     args = ["accept", "--require-measurement", "--corpus", str(corpus), "--questions", str(questions)]
+    prepared = tmp_path / "prepared"
+    with monkeypatch.context() as guarded:
+        from evaluation import evaluate_novelty
+        guarded.setattr(evaluate_novelty, "evaluate", lambda *a: pytest.fail("early ranking"))
+        guarded.setattr(runner, "execute", lambda *a, **kw: pytest.fail("early retrieval"))
+        guarded.setattr(sys, "argv", ["accept", "--prepare-only", *args[2:], "--output", str(prepared)])
+        assert main() == 0
+    assert {p.name for p in prepared.iterdir()} == {"freeze.json", "paper-labels.json", "reference-labels.json"}
+    freeze = prepared / "freeze.json"
+    frozen = json.loads(freeze.read_bytes())
+    assert frozen["counts"] == dict(evidence=1, papers=1, questions=1)
+    for change in (dict(repeats=2), dict(questions=[dict(question="Changed?", keywords=["median"])])):
+        with pytest.raises(ValueError, match="Frozen"):
+            accept(tmp_path/"changed", corpus=corpus, freeze=freeze,
+                   **{"questions": json.loads(questions.read_bytes()), **change})
+    original = corpus.read_bytes()
+    corpus.write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="Frozen"):
+        accept(tmp_path/"changed", corpus=corpus, questions=json.loads(questions.read_bytes()), freeze=freeze)
+    corpus.write_bytes(original)
+    with monkeypatch.context() as drift:
+        drift.setattr(runner, "retrieval_code_hash", lambda: "other version")
+        with pytest.raises(ValueError, match="Frozen"):
+            accept(tmp_path/"changed", corpus=corpus, questions=json.loads(questions.read_bytes()), freeze=freeze)
+    assert not (tmp_path/"changed").exists()
+    args.extend(["--freeze", str(freeze)])
     monkeypatch.setattr(sys, "argv", args + ["--output", str(tmp_path/"pending")])
     assert main() == 2
     packet = json.loads((tmp_path/"pending"/"reference-labels.json").read_bytes())
@@ -104,6 +138,7 @@ def test_external_input_and_cli_measurement_gate(tmp_path, monkeypatch):
                                             "--paper-labels", str(paper_file), "--review", str(vote_file)])
     assert main() == 0
     saved = json.loads((tmp_path/"scored"/"acceptance.json").read_bytes())
+    assert saved["verified_freeze"] == frozen
     assert saved["measurement"]["ready"] is True
     assert saved["related_work"]["macro_recall_at_10"] == 1
     assert saved["support"]["executor"]["mean"] == 0

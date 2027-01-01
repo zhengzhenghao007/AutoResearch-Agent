@@ -5,7 +5,7 @@ import re
 import sqlite3
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import requests
 from services.academic_humanizer import humanize
 from schemas.paper_acquisition import AcquisitionOutcome
@@ -20,7 +20,7 @@ _URL = re.compile(r'https://arxiv\.org/pdf/(?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[
 @contextmanager
 def database(store):
     store.root.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(store.root / 'paper_acquisitions.sqlite3', timeout=15) as db:
+    with closing(sqlite3.connect(store.root / 'paper_acquisitions.sqlite3', timeout=15)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, created REAL NOT NULL, data TEXT NOT NULL)')
         yield db
 

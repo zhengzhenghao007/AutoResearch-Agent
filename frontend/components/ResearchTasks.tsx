@@ -4,6 +4,7 @@ import {researchApi} from '@/lib/research-api';
 import type {ResearchTask,TaskBudget,TaskDecision} from '@/types/research-tasks';
 import type {ResearchRun} from '@/types/research';
 import './research-tasks.css';
+import TaskLessons from './TaskLessons';
 import GapSearch from './GapSearch';
 import ResearchReasoning from './ResearchReasoning';
 
@@ -159,6 +160,7 @@ function TaskPanel({runId,topic,papers=[],readOnly=false,onEvidence}:Props){
     <button disabled={busy||uncertain} onClick={()=>void guide(false)}>Suggest next step</button>
     <button disabled={locked||!resumable(task)} onClick={()=>void guide(true)}>Follow offline suggestions</button>
    </div>
+   <TaskLessons key={task.run_id+task.id+task.status+task.source_sha256} task={task} locked={locked}/>
    {advice&&<aside className="research-notice" aria-label="Offline suggestion">
     <strong>{advice.action.replaceAll('_',' ')}</strong><p>{advice.reason}</p>
     <p>Remaining: {advice.remaining_steps} steps · {advice.remaining_seconds.toFixed(2)}s · {advice.remaining_evidence} quotations</p>

@@ -25,3 +25,17 @@ test('edits revoke approval and empty results stay distinct from failures',async
  expect(consent).not.toBeChecked();
  expect(researchApi.searchPriorWork).toHaveBeenCalledWith('r','s','term2',['arxiv','crossref']);
 });
+
+test('suggesting contrary terms resets consent without sending a request',async()=>{
+ vi.clearAllMocks();
+ const user=userEvent.setup();
+ render(<PriorWorkSearch runId="r" snapshot="s" initial="Method A" readOnly={false}/>);
+ await user.click(screen.getByText('External prior-work search'));
+ await user.click(screen.getByLabelText('arXiv'));
+ const consent=screen.getByLabelText(/Send only/);
+ await user.click(consent);
+ await user.click(screen.getByText('Suggest counterexample search'));
+ expect(consent).not.toBeChecked();
+ expect(screen.getByLabelText('External search terms')).toHaveValue('Method A limitations failure cases');
+ expect(researchApi.searchPriorWork).not.toHaveBeenCalled();
+});

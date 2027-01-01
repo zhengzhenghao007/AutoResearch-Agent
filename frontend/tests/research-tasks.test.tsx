@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import ResearchTasks from '@/components/ResearchTasks';
 import {researchApi} from '@/lib/research-api';
 import type {ResearchTask} from '@/types/research-tasks';
-vi.mock('@/lib/research-api',()=>({researchApi:{researchTasks:vi.fn(),taskDecision:vi.fn(),previewReplan:vi.fn(),applyReplan:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
+vi.mock('@/lib/research-api',()=>({researchApi:{lessons:vi.fn(),saveLesson:vi.fn(),withdrawLesson:vi.fn(),researchTasks:vi.fn(),taskDecision:vi.fn(),previewReplan:vi.fn(),applyReplan:vi.fn(),createResearchTask:vi.fn(),researchTask:vi.fn(),nextResearchTask:vi.fn(),cancelResearchTask:vi.fn(),increaseResearchTaskBudget:vi.fn(),researchTaskReport:vi.fn()}}));
 const task:ResearchTask={id:'a'.repeat(32),run_id:'b'.repeat(32),question:'How do missing inputs affect coverage?',source_sha256:'hash',created_at:'2026-10-28',updated_at:'2026-10-28',status:'ready',stop_reason:null,budget:{max_steps:20,max_seconds:60,max_evidence:30},usage:{steps:0,seconds:0,evidence:0,input_tokens:0,output_tokens:0,cost_usd:0},subquestions:[{id:'q1',question:'What fails with missing inputs?',requirements:['Find source quotations']}],steps:[{id:'s1',question_id:'q1',title:'Inspect source evidence',tool:'retrieve',depends_on:[],status:'pending',attempts:0,input_sha256:'hash',result:null}],events:[]};
 beforeEach(()=>{vi.resetAllMocks();vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[task]});vi.mocked(researchApi.researchTask).mockResolvedValue(task);});
 
@@ -155,4 +155,41 @@ test('previews changed sources before creating a linked plan',async()=>{
  expect(researchApi.applyReplan).not.toHaveBeenCalled();
  await userEvent.click(screen.getByText('Create linked evidence plan'));
  expect(researchApi.applyReplan).toHaveBeenCalledWith(task.run_id,task.id,'token');
+});
+
+test('review and withdraw a project lesson without automatically recalling notes',async()=>{
+ const user=userEvent.setup();
+ const done={...task,status:'incomplete' as const};
+ vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[done]});
+ vi.mocked(researchApi.researchTask).mockResolvedValue(done);
+ const review={advice:'Verify groups',conditions:'Sparse',reviewer:'Ada',failure:'Missing data',days:30,approved:true};
+ const saved={...review,id:'note',task_id:task.id,question:task.question,outcome:'incomplete',source_sha256:'hash',created_at:'2027-01-01',expires_at:'2027-02-01'};
+ vi.mocked(researchApi.saveLesson).mockResolvedValue(saved);
+ vi.mocked(researchApi.lessons).mockResolvedValueOnce([saved]).mockResolvedValueOnce([]);
+ render(<ResearchTasks runId={task.run_id} topic={task.question}/>);
+ await user.click(await screen.findByText('Project lessons'));
+ expect(researchApi.lessons).not.toHaveBeenCalled();
+ await user.type(screen.getByLabelText('What should change next time?'),review.advice);
+ await user.type(screen.getByLabelText('When does it apply?'),review.conditions);
+ await user.type(screen.getByLabelText('Previous issue'),review.failure);
+ await user.type(screen.getByLabelText('Reviewer'),review.reviewer);
+ await user.click(screen.getByLabelText(/I reviewed this task/));
+ await user.click(screen.getByText('Save reviewed lesson'));
+ expect(researchApi.saveLesson).toHaveBeenCalledWith(task.run_id,task.id,review);
+ await user.click(await screen.findByText('Withdraw lesson'));
+ expect(researchApi.withdrawLesson).toHaveBeenCalledWith(task.run_id,task.id,'note');
+ expect(await screen.findByText('No matching lessons.')).toBeTruthy();
+});
+
+test('a reader can explicitly recall a lesson without permission to change it',async()=>{
+ vi.mocked(researchApi.researchTasks).mockResolvedValue({items:[{...task,status:'completed'}]});
+ vi.mocked(researchApi.lessons).mockResolvedValue([{id:'l',task_id:'previous',question:task.question,
+  outcome:'incomplete',source_sha256:'hash',created_at:'2027-01-01',expires_at:'2027-02-01',
+  advice:'Inspect missing values',failure:'Missing data',conditions:'Sparse',reviewer:'Ada',days:30,approved:true}]);
+ render(<ResearchTasks runId={task.run_id} topic={task.question} readOnly/>);
+ await userEvent.click(await screen.findByText('Project lessons'));
+ await userEvent.click(screen.getByText('Check saved lessons'));
+ expect(await screen.findByText('Inspect missing values')).toBeTruthy();
+ expect(screen.queryByText('Save reviewed lesson')).toBeNull();
+ expect(screen.getByText('Withdraw lesson')).toBeDisabled();
 });

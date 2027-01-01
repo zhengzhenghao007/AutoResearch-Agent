@@ -30,15 +30,19 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def inputs(spec, snapshot=None):
+def retrieval_code_hash():
     files = [ROOT / "evaluation/evaluate_research_tasks.py", *ROOT.glob("services/*.py"),
              *ROOT.glob("schemas/*.py"), *ROOT.glob("requirements*.txt")]
+    return digest({f.relative_to(ROOT).as_posix(): text_sha256(f) for f in files})
+
+
+def inputs(spec, snapshot=None):
     corpus, sources, cases = CORPUS, SOURCES, CASES
     if snapshot:
         corpus, sources = snapshot / 'run.json', snapshot / 'sources.json'
         cases = json.loads(sources.read_bytes())['cases']
     return dict(config=spec.model_dump(), corpus=text_sha256(corpus), sources=text_sha256(sources),
-                cases=digest(cases), code=digest({f.relative_to(ROOT).as_posix():text_sha256(f) for f in files}),
+                cases=digest(cases), code=retrieval_code_hash(),
                 packages={d.metadata["Name"]:d.version for d in distributions() if d.metadata["Name"]},
                 python=platform.python_version(), platform=platform.platform())
 

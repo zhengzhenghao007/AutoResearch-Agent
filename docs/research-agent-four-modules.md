@@ -2,6 +2,8 @@
 
 2026-12-20 · 设计草案 · 以下新增接口、文件名和验收条件均为提议。首版面向本地单人工作台和可重复的计算实验。
 
+[Agent 强化计划表](agent-strengthening-plan.md) · 先完成独立评测与联网验证，再推进 P11–P15。P11、P12 已有本地首版，效果待测。
+
 ## 目标与示例
 
 让研究者看清系统为什么继续检索、哪些证据会推翻假设、下一次实验能检验什么，以及别人能否复现结果。
@@ -171,6 +173,12 @@ python -m evaluation.research_quality score examples/research-execution/results.
 每个库最多返回 5 条，原计划与所有派生计划共享 4 次数据库调用。一次选择两个库消耗两次。已发起的失败请求计入限额，冷却期拒绝的请求不扣额度。相同计划族、来源快照、检索词、数据库集合和条数上限复用已保存批次。进程中断而结果未知时不自动重发，先检查历史。请求预留和查询历史存放在同一 metadata_searches.sqlite3 事务中。
 
 候选按 DOI 分组，保留原始记录。进入 Library → Search across literature databases → Load saved searches 核查题名、作者和来源。支持的 arXiv PDF 可经用户勾选下载、导入。元数据不会直接充当证据。来源变化后需重新规划并核验引文。
+
+## P7 单来源联网验证
+
+在仓库根目录执行 python -m evaluation.check_live_research，默认仅建立本地空项目并确认任务缺少证据。仅在获得本次联网授权后追加 --allow-arxiv。固定查询 ti:"Attention Is All You Need"，只从前五项选择标题相同且 PDF 编号为 1706.03762 的 arXiv 论文，最多下载一篇。使用临时目录，退出时清理。每次执行会创建新项目，重新联网须另行授权。
+
+联网模式以 verified=true 和退出码 0 表示子任务完成、引用非空且都属于导入论文、旧任务已失效。未命中时查看 matched，下载未完成时查看 download。不得将引文 ID 校验视为人工支持率。自动测试只使用模拟传输和本地 PDF。
 
 ## P7 更新证据计划
 
@@ -361,10 +369,18 @@ python -m evaluation.joint_acceptance --output .verification/p10-demo --repeats 
 ```
 
 ```powershell
-python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --output .verification/p10-prepare --repeats 3
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --prepare-only --output .verification/p10-prepare --repeats 3
 ```
 
-将以下空白材料复制到审核目录，审核时不提供算法排名和实验结果。只填写指定字段。先独立判断全量相关性，再进行引文支持审核。
+第一步只生成 reference-labels.json、paper-labels.json 和 freeze.json，不运行检索或排名。保管原始语料、题目、清单和控制台输出的摘要。将前两张空表复制到 reviewed 目录，独立判断全量相关性。另行记录论文来源、版本、纳排规则与调参记录。
+
+第二步在全量相关性标注后执行。--freeze 校验原始语料文件字节、规范化题目、实验参数、检索和评测代码摘要。语料重新格式化也会导致校验失败。变化时先核实原因，另建目录并重新准备对应批次。清单无法认证独立性、审核人或文件保管过程。
+
+```powershell
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --freeze .verification/p10-prepare/freeze.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --output .verification/p10-blind --repeats 3
+```
+
+仅将 p10-blind 下的 blind-review.json 交给引文审核人，不提供方法排名、实验报告或相关性标签。保存审核结果后用同一清单执行第三步。旧命令仍可不带 --freeze 运行，此时报告不含 verified_freeze。
 
 | 文件 | 审核范围 | 填写及计分 |
 |---|---|---|
@@ -373,7 +389,7 @@ python -m evaluation.joint_acceptance --corpus holdout/run.json --questions hold
 | blind-review.json | 去重后的入选引文 | 在 Reading & Evidence 导入，填写审核人、判定、理由并导出 review.json。严格支持率排除未审及 unclear，配对差需要两种方法都完全覆盖 |
 
 ```powershell
-python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --review reviewed/review.json --output .verification/p10-reviewed --repeats 3 --require-joint-measurement
+python -m evaluation.joint_acceptance --corpus holdout/run.json --questions holdout/questions.json --freeze .verification/p10-prepare/freeze.json --labels reviewed/reference-labels.json --paper-labels reviewed/paper-labels.json --review reviewed/review.json --output .verification/p10-reviewed --repeats 3 --require-joint-measurement
 ```
 
 acceptance.json 包含快照、两次运行编号、任务编号、决策、相似工作与逐题评分。运行子目录保存清单及原始结果。submitted-*.json 保留提交的标签。报告含论文引文、审核信息及本地运行记录，按项目权限保存。
@@ -381,3 +397,66 @@ acceptance.json 包含快照、两次运行编号、任务编号、决策、相�
 默认退出码 0 表示工程流程通过。--require-measurement 额外要求非公开语料、完整证据标签及至少一道有正例的题目，未满足时退出码为 2。命令行参数错误也会返回 2，应同时检查报告是否存在及其中的 scientific 字段。运行或输入校验失败返回 1。measured 仅说明已计算证据召回率。论文召回率、引文支持率和审核覆盖率需分别核查。未预设效果提升阈值，不能由退出码推断 Agent 优于基线。
 
 正式联合核对使用 --require-joint-measurement。它保留证据 Recall@6 的条件，另要求论文相关性标签完整且至少一道题有相关论文、入选引文审核完整、每题每轮两个方法均有可计算的严格支持率。没有选出引文或所有判定均为 unclear 时，严格支持率无定义，不能记为零。报告的 measurement.pending 列出三类待审数量，blockers 说明阻塞原因，missing_support 按题号、轮次和方法列出缺口。材料不完整时退出码为 2，仍保留报告。ready 只说明三类指标均可核对，不认证留出集独立性、审核人身份或算法优越性。
+
+
+## P11 项目内科研经验
+
+在 Research assistant 选中任务，打开 Project lessons。选择 Check saved lessons 才发起读取。对 completed、incomplete 或 failed 任务，填写建议、适用条件、审核人和有效天数（1 到 365 天）。未成功的任务还要记录失败原因。确认审核后保存，重复提交相同内容不会续期。Withdraw lesson 撤回记录，后续查询不再返回，数据库保留撤回时间。
+
+经验存入当前用户存储目录的 task_lessons.sqlite3。仅返回同项目、同工作模式、相同来源快照且主问题一致的有效记录。问题比较忽略大小写和重复空白，子问题与适用条件由使用者核对。来源变化时拒绝旧任务的保存和召回。已打开的页面需再次查询才能反映其他窗口的撤回或到期。
+
+接口位于 /api/research/runs/{run_id}/tasks/{task_id}/lessons。GET 读取，POST 保存，POST 至 /lessons/{lesson_id}/withdraw 时使用原任务编号。审核人由录入者填写，不验证独立审核身份。经验不会作为论文引用、模型输入或执行指令，检索实验与离线策略不读取该库。
+
+验收仍需完成基线后对同类问题设置查看与不查看两组，固定来源和预算，由独立人员记录重复错误及错误引用。当前只验证功能和隔离，不宣称提升质量。
+
+
+## P12 从差异生成可检验假设
+
+在 Compare → Find similar work 输入拟议方法并查找本地文献。核对原文，选择 difference，填写理由并保存，再刷新研究缺口。仅当方法维度已判为可测试差异且来源 ID 和摘录 ID 仍匹配时，显示 Design a falsifiable test。
+
+选择对照论文，核对具体基线方法，填写数据集、匹配条件、指标及单位、改善方向和正的绝对阈值。高分优先时用拟议方法减基线，低分优先时反向。差值低于阈值表示未达到预测。不可比或缺少实验数据时保留未知。下载的 hypothesis.txt 包含待验证预测、规则、差异理由、论文页码和来源快照。它不包含实验结果，也不证明创新性。
+
+方法重叠时建议复现。任一维度出现冲突或反例时，先打开证据，修改提案重新检索或放弃当前视图中的草稿。未命中、检索失败或证据不确定时不生成方法预测。修改提案、重新检索、关闭页面会丢失未保存的草稿，已保存的比较记录不受影响。
+
+### P12 修订历史与反例检索建议
+
+在可检验草稿中填写 Revision reason 并选择 Save test plan。服务端重新核对当前提案、来源快照和差异标注，发现冲突、反例或无效引用时拒绝保存。GET 和 POST /api/research/runs/{run_id}/hypotheses 分别读取和新增记录，数据保存在用户存储目录的 hypotheses.sqlite3。按项目连续编号，不覆盖历史，连续提交完全相同的计划与理由复用最新编号。
+
+Test plan history → Load saved plans 显示项目最近 50 次修订，可下载单条 JSON。版本记录保留当时的摘录、理由和条件，来源变化时标记过期。历史记录不自动重新评估后续标注。新计划必须重新核对当前证据。
+
+External prior-work search → Suggest counterexample search 将方法或问题与 limitations failure cases 组合成可编辑的检索词。生成建议会撤销旧授权。需人工检查关键词、选择数据库并明确授权后才会发起搜索。外部元数据不能直接视为反例。
+
+
+## P13 配对均值检查
+
+首个非检索模板 paired-mean-v1 只分析已经导入的观测值。适用于同一样本分别用两种方法测量、算术平均值具有可比性的指标。它不训练模型、不运行用户代码，也不检验统计显著性。
+
+1. 在 Data & figures 导入标题与假设数据集名称一致的观测表。每行一个唯一 sample_id，两列分别是拟议方法与基线，必须声明同一单位。
+2. 从 Compare → Find similar work → Test plan history 加载版本，在 Paired observation check 先选择统计量，再选择数据和列。核对样本配对、方法、单位、实验条件，确认后选择 Calculate and replay。列映射变化会清除确认。系统无法自动验证观测是否按计划采集。
+3. 服务端重新核对历史提案、来源与差异标注。无效请求在执行前拒绝。有效请求按样本行配对，任意一边缺失则整次无法判定。高分优先用拟议均值减基线均值，低分优先相反。改善量大于等于计划中的绝对阈值记为 met，否则 not_met。按已导入数值的十进制表示转分数，结果可能为分数。
+4. 两次启动固定 Python 标准库子进程，每次限时 10 秒。算法无随机性，要求输出完全一致。-I -S 隔离 Python 导入环境，不是任意代码安全沙箱。结果按项目和版本追加保存至 hypotheses.sqlite3，记录输入摘要、数据摘要、脚本摘要、Python 版本和列映射。超时、进程失败与复算差异单列，不覆盖之前的成功记录。历史展示最近 20 条，可下载 JSON。
+
+接口 GET / POST /api/research/runs/{run_id}/hypotheses/{revision}/paired 分别用于历史查询和运行。复算仅说明相同输入的计算可重复，独立采集与复现实验仍需另行完成。
+
+
+### P13 历史快照复跑
+
+在 Paired observation check 加载历史后，对有快照且两次计算一致的原始记录选择 Replay archived inputs。仅写入者可操作，界面在来源过期时禁用。旧记录没有当时的输入，不能补造快照。POST /api/research/runs/{run_id}/hypotheses/{revision}/paired/{attempt}/replay 按项目、计划版本和原检查编号定位，仅对原始记录执行。
+
+初次检查把计划、样本编号和选中的两列观测随结果一起写入本地 hypotheses.sqlite3。该数据库包含原始观测，应与项目数据同等保护。下载的检查报告不含快照数值和样本编号，不能单独用于异机复跑。摘要用于发现意外变化，不能证明记录来自可信来源。
+
+复跑前核对原记录、快照和计算输入摘要，损坏时拒绝执行。计算脚本变更会记为 worker_changed。复跑使用新临时目录和最小环境变量，运行相同的固定脚本并比较完整输出。原始数据缺失、列值或单位改变时提示历史输入与当前数据不同。结果追加保存，不覆盖原记录。相同的未决结果仍为未决。历史复跑不复核新出现的反例，不能替代在新数据上重新验证。
+
+
+### P13 资源配额与失败恢复
+
+原始计算、二次核对和历史复跑都经 memory/paired_limits.py 启动固定脚本。每个子进程的 CPU 配额为 3 秒，内存上限 256 MiB，父进程等待上限 10 秒。Windows Job Object 限制用户态 CPU 时间及进程提交内存，Linux 使用 RLIMIT_CPU 和 RLIMIT_AS 限制 CPU 时间和地址空间。其他平台或无法安装限制时拒绝运算。以上限制不隔离网络及文件访问，也不控制所有并发任务的合计用量。
+
+报告记录平台、配额、启动器摘要和失败原因。Windows 配额终止或 Linux 信号退出不能单凭退出码推断具体超限项。失败不写入成功快照。对仍有同一数据集的失败、超时或结果不一致记录，使用 Restore columns for review 恢复列选择，查明原因后重新确认并提交。不会自动重试或覆盖原记录。
+
+
+### P13 配对改善量中位数
+
+Improvement statistic 默认为配对改善量均值。也可选择 Median of paired improvements，接口参数 template 为 paired-median-v1。先按方向逐行计算改善量，再取中位数。偶数个样本取中间两个改善量的平均数。例子中三个样本分别改善 1、2、-10 个单位，中位数为 1，均值为 -7/3。两者回答的问题不同，建议在查看输出前确定统计量。
+
+统计量改变时清除确认。检查记录绑定模板和脚本摘要，恢复列时同时恢复模板。旧请求和旧快照继续使用 paired-mean-v1。两个模板均要求完整配对，不做显著性推断。

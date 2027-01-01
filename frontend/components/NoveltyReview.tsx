@@ -1,4 +1,6 @@
 'use client';
+import HypothesisHistory from './HypothesisHistory';
+import HypothesisDraft from './HypothesisDraft';
 import PriorWorkSearch from './PriorWorkSearch';
 import {useState} from 'react';
 import type {Dimension,Proposal,NoveltyReport,ComparisonNote,SavedNote} from '@/types/novelty';
@@ -43,6 +45,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
    <button type="button" disabled={!dimensions.some(k=>proposal[k]?.trim())} onClick={()=>void search()}>{busy?'Checking quotations…':'Search saved papers'}</button>
   </fieldset>
   <button type="button" disabled={busy} onClick={()=>void history()}>Load comparison history</button>
+  <HypothesisHistory readOnly={readOnly} key={runId} runId={runId}/>
   <PriorWorkSearch key={report?.snapshot??"idle"} runId={runId} snapshot={report?.snapshot} initial={proposal.method||proposal.problem||""} readOnly={readOnly}/>
   {loaded&&<details open><summary>Recent comparisons ({notes.length})</summary>
    {notes.map((n,i)=><article key={i}><h4>{n.title} · {n.verdict}</h4>
@@ -57,6 +60,7 @@ export default function NoveltyReview({runId,onEvidence,readOnly=false}:{readOnl
    <p className="research-meta">{report.searched} searched · {report.excluded.length} excluded · {report.partial.length} truncated or OCR · {report.duplicates} duplicates grouped</p>
    {outdated?<p role="status">Comparison saved. <button type="button" onClick={()=>void search()}>Refresh research gaps</button></p>:
     report.gaps&&<GapSummary report={report} onEvidence={onEvidence}/>}
+   {!outdated&&<HypothesisDraft proposal={query} readOnly={readOnly} report={report} onEvidence={onEvidence}/> }
    {report.papers.map(p=><article key={p.source_id}>
     <h4>{p.title}</h4>
     {report.partial.includes(p.source_id)&&<p>Partial or OCR text. Check the original PDF.</p>}

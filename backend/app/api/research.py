@@ -4,6 +4,7 @@ from services.search_history import search_and_save, search_history
 from schemas.research_investigation import InvestigationRequest
 from services.research_investigation import build_investigation
 from services.experiment_jobs import ComparisonRequest, ExperimentJobs, Submission as ExperimentSubmission
+from memory import hypotheses, paired
 from services.novelty_search import ExternalQuery, search_external, saved_external
 from services.novelty_review import Annotation as NoveltyAnnotation, Proposal, gap_report, save_annotation, history as novelty_history
 """Local evidence workspace API. Existing /api/papers contracts stay intact."""
@@ -473,3 +474,28 @@ def review_decisions(run_id: str, attempt_id: str, revision: str,
 @router.get('/runs/{run_id}/retrieval-experiments/{attempt_id}/evidence-diff')
 def experiment_evidence_diff(run_id: str, attempt_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
     return invoke(lambda: ExperimentJobs(flow.store, run_id).evidence_diff(attempt_id))
+
+
+@router.post('/runs/{run_id}/hypotheses')
+def save_hypothesis(run_id: str, request: hypotheses.Plan, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: hypotheses.save(flow.store, run_id, request))
+
+
+@router.get('/runs/{run_id}/hypotheses')
+def hypothesis_history(run_id: str, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {"items": hypotheses.history(flow.store, run_id)})
+
+@router.post('/runs/{run_id}/hypotheses/{revision}/paired')
+def paired_check(run_id: str, revision: int, request: paired.Pairing,
+                 flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: paired.execute(flow.store, run_id, revision, request))
+
+
+@router.get('/runs/{run_id}/hypotheses/{revision}/paired')
+def paired_history(run_id: str, revision: int, flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: {"items": paired.history(flow.store, run_id, revision)})
+
+@router.post('/runs/{run_id}/hypotheses/{revision}/paired/{attempt}/replay')
+def replay_paired_check(run_id: str, revision: int, attempt: str,
+                        flow: Annotated[EvidenceWorkflow, Depends(get_workflow)]):
+    return invoke(lambda: paired.replay(flow.store, run_id, revision, attempt))

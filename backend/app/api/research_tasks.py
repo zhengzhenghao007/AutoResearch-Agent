@@ -1,4 +1,5 @@
 """Research task routes inherit principal isolation and writer middleware."""
+from memory import lessons
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
@@ -80,3 +81,18 @@ def replan_preview(run_id: str, task_id: str, flow: Flow):
 @router.post('/{task_id}/replan/{token}', response_model=ResearchTask)
 def apply_replan(run_id: str, task_id: str, token: str, flow: Flow):
     return invoke(lambda: ResearchTaskExecutor(flow.store).apply_replan(run_id, task_id, token))
+
+@router.get('/{task_id}/lessons', response_model=list[lessons.Lesson])
+def task_lessons(run_id: str, task_id: str, flow: Flow, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return invoke(lambda: lessons.recall(flow.store, run_id, task_id))
+
+
+@router.post('/{task_id}/lessons', response_model=lessons.Lesson)
+def save_lesson(run_id: str, task_id: str, request: lessons.Review, flow: Flow):
+    return invoke(lambda: lessons.save(flow.store, run_id, task_id, request))
+
+
+@router.post('/{task_id}/lessons/{lesson_id}/withdraw')
+def withdraw_lesson(run_id: str, task_id: str, lesson_id: str, flow: Flow):
+    return invoke(lambda: lessons.withdraw(flow.store, run_id, task_id, lesson_id))

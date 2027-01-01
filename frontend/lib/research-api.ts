@@ -1,10 +1,11 @@
+import type {LessonReview,TaskLesson} from '@/types/task-lessons';
 import type {RetrievalAttempt,ProjectQuestion,ExperimentReview,ReviewComparison,AttemptComparison,SavedComparison,ArchivedReport,ReviewDecision,EvidenceDiff} from '@/types/retrieval-experiment';
 import type {AcquiredPaper,AcquisitionSelection} from '@/types/metadata-search';
 import type {ReasoningRecord} from '@/types/research-reasoning';
 import type {ProtocolState,ProtocolFields,ReviewProtocol} from '@/types/review-protocol';
 import type {LiteraturePacket} from '@/types/literature-packet';
 import type {PriorWorkResult,SearchBatch,SearchProvider} from '@/types/metadata-search';
-import type {NoveltyReport,Proposal,ComparisonNote,SavedNote} from '@/types/novelty';
+import type {NoveltyReport,Pairing,PairedResult,HypothesisPlan,HypothesisVersion,Proposal,ComparisonNote,SavedNote} from '@/types/novelty';
 import type {InvestigationReport} from '@/types/research-investigation';
 import type {ManuscriptState,ManuscriptRevisionRequest,ManuscriptExport} from '@/types/manuscript';
 import type {PaperQuickRead} from '@/types/paper-quick-read';
@@ -103,6 +104,11 @@ export const researchApi = {
  retrievalReview:(id:string,attempt:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/blind-review`,{cache:'no-store'},true),
  startRetrieval:(id:string,body:{parent:string}|{repeats:number;questions?:ProjectQuestion[]})=>request<{id:string}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments`,json(body)),
  cancelRetrieval:(id:string,attempt:string)=>request<{requested:boolean}>(`/runs/${encodeURIComponent(id)}/retrieval-experiments/${encodeURIComponent(attempt)}/cancel`,json({})),
+ replayPairs:(id:string,rev:number,attempt:string)=>request<PairedResult>(`/runs/${encodeURIComponent(id)}/hypotheses/${rev}/paired/${encodeURIComponent(attempt)}/replay`,json({})),
+ pairedHistory:(id:string,rev:number)=>request<{items:PairedResult[]}>(`/runs/${encodeURIComponent(id)}/hypotheses/${rev}/paired`),
+ checkPairs:(id:string,rev:number,pairing:Pairing)=>request<PairedResult>(`/runs/${encodeURIComponent(id)}/hypotheses/${rev}/paired`,json(pairing)),
+ saveHypothesis:(id:string,plan:HypothesisPlan)=>request<HypothesisVersion>(`/runs/${encodeURIComponent(id)}/hypotheses`,json(plan)),
+ hypothesisHistory:(id:string)=>request<{items:HypothesisVersion[]}>(`/runs/${encodeURIComponent(id)}/hypotheses`),
  noveltyReview:(id:string,proposal:Proposal)=>request<NoveltyReport>(`/runs/${encodeURIComponent(id)}/novelty-review`,json(proposal)),
  investigation: (id:string, sourceIds:string[]) => request<InvestigationReport>(`/runs/${encodeURIComponent(id)}/investigation`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_ids:sourceIds})}),
   originalPdf:(id:string,source:string)=>request<Blob>(`/runs/${encodeURIComponent(id)}/papers/${encodeURIComponent(source)}/original`,undefined,true),
@@ -121,6 +127,9 @@ export const researchApi = {
   supplement:(id:string,taskId:string,snapshot:string,query:string,sources:SearchProvider[])=>request<SearchBatch>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/supplement`,json({approved:true,source_sha256:snapshot,query,sources,limit:5})),
   previewReplan:(id:string,taskId:string)=>request<{token:string;questions:string[];unresolved:string[];invalidated?:string[];reason:string}>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/replan-preview`,{cache:"no-store"}),
   applyReplan:(id:string,taskId:string,token:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/replan/${encodeURIComponent(token)}`,json({})),
+  lessons:(id:string,taskId:string)=>request<TaskLesson[]>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/lessons`,{cache:'no-store'}),
+  saveLesson:(id:string,taskId:string,review:LessonReview)=>request<TaskLesson>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/lessons`,json(review)),
+  withdrawLesson:(id:string,taskId:string,lessonId:string)=>request<{withdrawn:boolean}>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/lessons/${encodeURIComponent(lessonId)}/withdraw`,json({})),
   taskDecision:(id:string,taskId:string)=>request<TaskDecision>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/decision`,{cache:"no-store"}),
   nextResearchTask:(id:string,taskId:string,step?:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/next${step?"?expected_step_id="+encodeURIComponent(step):""}`,json({})),
   cancelResearchTask:(id:string,taskId:string)=>request<ResearchTask>(`/runs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`,json({})),
