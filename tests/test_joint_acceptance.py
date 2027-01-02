@@ -92,6 +92,65 @@ def test_external_input_and_cli_measurement_gate(tmp_path, monkeypatch):
         guarded.setattr(runner, "execute", lambda *a, **kw: pytest.fail("early retrieval"))
         guarded.setattr(sys, "argv", ["accept", "--prepare-only", *args[2:], "--output", str(prepared)])
         assert main() == 0
+        from tools.annotation_preflight import check
+        from tools.pilot_annotation import annotate, prepare
+        pilot = tmp_path / "pilot"
+        paths = corpus, questions, prepared, pilot
+        prepare(*paths, "pilot-a")
+        with pytest.raises(FileExistsError):
+            prepare(*paths, "pilot-b")
+        answers = iter(["y", "? unclear"])
+        annotate(*paths, 1, lambda _: next(answers))
+        annotate(*paths, 1, lambda _: "q")
+        annotate(*paths, 1, lambda _: "n")
+        events = [json.loads(line) for line in (pilot / "notes.jsonl").read_text(encoding="utf8").splitlines()]
+        assert [e["choice"] for e in events] == ["y", "?", "n"]
+        assert events[1]["note"] == "unclear"
+        folders = [tmp_path / name for name in ("alice", "bob")]
+        for folder, vote in zip(folders, (True, False)):
+            folder.mkdir()
+            for name in ("paper-labels.json", "reference-labels.json"):
+                sheet = json.loads((prepared / name).read_bytes())
+                sheet["reviewer"] = folder.name
+                votes = sheet["cases"][0]["relevant"]
+                votes[next(iter(votes))] = vote if name == "paper-labels.json" else None
+                (folder / name).write_text(json.dumps(sheet))
+        resumed = check(corpus, questions, prepared, [pilot, folders[0]])
+        assert resumed["papers"][0]["pending"] == 0
+        assert not resumed["papers"][0]["disagreements"]
+        result = check(corpus, questions, prepared, folders)
+        assert len(result["papers"][0]["disagreements"]) == 1
+        assert result["evidence"][0]["pending"] == 1
+        assert not result["evidence"][0]["disagreements"]
+        with pytest.raises(ValueError, match="different reviewers"):
+            check(corpus, questions, prepared, [folders[0]] * 2)
+        from tools.pilot_adjudication import draft, resolve
+        with pytest.raises(ValueError, match="finish"):
+            draft(corpus, questions, prepared, folders, 1)
+        for folder in folders:
+            path = folder / "reference-labels.json"
+            copy = json.loads(path.read_bytes())
+            copy["cases"][0]["relevant"]["e1"] = False
+            path.write_text(json.dumps(copy))
+        packet, originals = draft(corpus, questions, prepared, folders, 1)
+        assert len(packet["conflicts"]) == 1
+        completed = deepcopy(packet)
+        completed["adjudicator"] = " ALICE "
+        with pytest.raises(ValueError, match="distinct"):
+            resolve(packet, originals, completed)
+        completed["adjudicator"] = "third"
+        with pytest.raises(ValueError, match="reason"):
+            resolve(packet, originals, completed)
+        completed["conflicts"][0].update(relevant=False, reason="Outside scope")
+        with pytest.raises(ValueError, match="changed"):
+            resolve(packet, originals, dict(completed, conflicts=[]))
+        resolved = resolve(packet, originals, completed)
+        assert resolved["resolved"] == {"papers": {"paper": False}, "evidence": {"e1": False}}
+        assert resolved["original_votes"]["papers"][0]["paper"] is True
+        votes[next(iter(votes))] = 1
+        (folders[1] / name).write_text(json.dumps(sheet))
+        with pytest.raises(ValueError, match="boolean"):
+            check(corpus, questions, prepared, folders)
     assert {p.name for p in prepared.iterdir()} == {"freeze.json", "paper-labels.json", "reference-labels.json"}
     freeze = prepared / "freeze.json"
     frozen = json.loads(freeze.read_bytes())

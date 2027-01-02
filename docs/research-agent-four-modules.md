@@ -539,3 +539,60 @@ POST /api/research/runs/{run_id}/hypotheses/{revision}/feedback/task 需要当�
 Continue task 和 Follow offline suggestions 每次收到步骤结果时，比较请求前后的尝试次数、有效秒数和引文数量上限。任一上限发生变化，页面先接收执行器返回的最新检查点，再显示变更前后的数值并停止自动请求。用户核对后可点击 Run next step 单步执行，或重新启动连续执行。此处只停止当前页面的请求循环，不会取消其他窗口的任务。若上限在下一次请求到达服务器前发生变化，原有检查点校验仍返回 409。
 
 双页面回归时，在 A 领取第一步后暂缓计算。B 刷新确认任务处于 running，将尝试次数上限从 24 提高到 25。恢复计算后确认 A 显示 1 / 25 和上限变更提示，未自动请求第二步。手动单步后应显示 2 / 25。两种连续模式分别验证。
+
+### P14 本机端到端回归
+
+在安装了项目依赖、Python Playwright 和 Chrome 的环境中，确保 3000 端口空闲，在仓库根目录运行 `python tests/browser_budget_handoff.py`。脚本单独运行，不加入默认 pytest。它启动 Next.js 开发服务和独立的 Uvicorn 子进程，使用临时 SQLite 目录与合成项目。两个独立 Chrome 上下文访问完整工作台，通过实际 HTTP 请求执行测试。为了复现并发顺序，第一步计算会等待第二个窗口调整预算，最长等待 20 秒。
+
+分别验证 Continue task 和 Follow offline suggestions。上限从 24 调到 25 后，A 保存第一步并停止自动请求。第一步提交后，脚本保留两个浏览器页面，正常关闭后端进程，使用同一端口和临时数据库启动新进程。核对进程编号已变，再通过 HTTP 读取任务，逐项比对任务编号、状态、预算、用量、步骤及事件记录。B 按旧状态重试收到 409，页面禁用重试，数据库检查点保持不变。A 整页刷新后手动执行第二步，B 刷新同步，最终累计两次尝试，第一步结果不变。此测试覆盖本机开发服务，不覆盖生产构建、部署鉴权或真实论文质量。
+
+### P14 计算中异常退出回归
+
+同一脚本还创建两个独立临时任务，初始尝试上限分别为 4 和 2。两个任务均已保存第一步，第二步领取后在计算入口等待。脚本只强制终止自己启动的 Uvicorn 子进程，然后使用相同临时库和端口启动新进程。浏览器、Next.js 和数据库文件在此期间保持可用。
+
+- 重启后，租约仍有效时应提示等待。手动请求不得产生新尝试，也不能改写第一步。
+- 使用实际 30 秒租约，不修改系统时钟。过期后，跟随建议应停止执行。查询和查看建议不会修改任务。剩余额度充足时由用户手动重试，额度耗尽时先通过页面将上限从 2 提高到 4。
+- 恢复后第一步保持原样，第二步累计尝试两次。总尝试数为 3，记录一条 lease_recovered 事件，累计用时包含原租约预留的 30 秒。重发旧检查点应返回 409，整页刷新后任务快照保持一致。
+
+脚本会主动终止测试进程，运行时请保持 3000 端口空闲。测试使用合成数据，不调用外部模型。异常退出覆盖计算已开始且未提交的场景，未模拟整机断电或数据库损坏。
+
+### P8/P10 独立标注预检
+
+在仓库根目录执行 `python -m tools.annotation_preflight run.json questions.json batch`。batch 目录包含准备阶段生成的 freeze.json、paper-labels.json 和 reference-labels.json。工具使用冻结清单中的重复次数在临时目录重新生成空表，检查语料、题目、配置、代码及两张原始空表。仅准备材料，不执行检索或评分。
+
+分别复制两张空表到两个独立目录。每位审核人在自己的两张表中填写相同的 reviewer 标识，只修改 relevant 下的值。true 和 false 都表示已判定，null 表示待定。两人提交后在上述命令末尾添加 `--reviewers reviewer-a reviewer-b`。每题的 pending 是至少一人未完成的条目数，disagreements 仅列双方都已判断且结论不同的 ID。报告留在本地，分歧由第三人裁定。退出码 0 仅表示输入检查通过，不能证明审核人独立、标签完整或科研效果达标。
+
+### P8/P10 离线单题试标
+
+在仓库根目录按审核人分别创建全新目录。每个目录只供一名审核人使用，避免同时编辑同一份文件。准备命令拒绝覆盖现有目录。
+
+```powershell
+python -m tools.pilot_annotation run.json questions.json batch reviewer-a --prepare pilot-a
+python -m tools.pilot_annotation run.json questions.json batch reviewer-a --question 1
+```
+
+题号从 1 开始。先独立阅读论文原文，再依次判断论文和摘录。输入 y 表示相关，n 表示不相关，? 保持未判定，q 暂停。选项后加空格可附注，例如「? 跨页段落缺失」。每次确定判断后替换对应审核副本，重跑同一题跳过已判定项。notes.jsonl 保存选项、备注和从显示条目到输入的秒数，不含暂停期间及事先阅读时间。若输入中断，以审核副本中的实际判断为准。两人完成后用 annotation_preflight 的 --reviewers 核对，不合并或自动裁决分歧。审核副本和备注只保存在本地。
+
+### P8/P10 单题分歧裁定
+
+两名审核人完成同一道题的全部论文和摘录判断后，在仓库根目录运行以下命令。其他题目可以暂时留空。两个审核目录的顺序须保持一致。
+
+```powershell
+python -m tools.pilot_adjudication run.json questions.json batch reviewer-a reviewer-b draft.json --question 1
+```
+
+第三位审核人复制 draft.json 为 reviewed.json，填写 adjudicator，并对 conflicts 中每项填写布尔值 relevant 和非空理由 reason。按来源和页码查看原文，无法判断时保留空值，待复核后再导出。无分歧时也需第三人署名。
+
+```powershell
+python -m tools.pilot_adjudication run.json questions.json batch reviewer-a reviewer-b resolved.json --question 1 --completed reviewed.json
+```
+
+导出时重新核对冻结清单、原始表和本题双人判断。原判断或分歧清单变化时须重新准备。输出保留双人原始判断、裁定理由和合并结果，标记 pilot_only，仅供试标分析。工具拒绝覆盖已有输出，只能检查署名不同，审核独立性由组织者确认。文件包含本地资料，保存在忽略目录中。
+
+### P8/P10 试标进度与工作量
+
+协调人可运行 `python -m tools.pilot_summary run.json questions.json batch --reviewers reviewer-a reviewer-b`。命令先核对冻结版本和审核表，再逐题分别汇总论文与摘录。输出按输入目录顺序区分两位审核人，不列姓名、条目 ID、原文或备注。
+
+- paired 仅统计双方都已判定的条目。disagreement_rate 为分歧条数除以 paired，没有共同判断时返回 null。两类条目都没有待定项时，ready_for_adjudication 才为 true。
+- completed 取自审核表。timed_completed 仅统计最后一条日志与已判定结果相符的条目。deferred_events 统计待复核操作次数，重复操作分别计入。
+- recorded_seconds 累加本题该类全部日志，包括待复核和回访。没有日志时返回 null。该值不包含事先阅读时间，不能直接当作完整审核工时。日志异常会中止汇总。分歧率只描述试标一致程度，不能衡量检索质量。
